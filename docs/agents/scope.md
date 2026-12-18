@@ -1,6 +1,8 @@
 # Scope: US and Canada
 
-Decided by the project owner on 2026-12-18: "us-ca" means the United States and Canada, not California.
+**Current scope: United States only.** Canada is deferred (project owner, 2026-12-18) because its data and grid differ enough to need separate work. "us-ca" still means US and Canada as the long-term aim. Use [data-us.md](data-us.md) now; the rest of this page is kept for when Canada is taken up.
+
+Until then, treat flows from Canada as an exogenous input, taken from EIA-930 interchange.
 
 The notes list US data sources only. This page adds the Canadian side. Sources were found by web search; **no file has been downloaded and no licence read in full**. Statements marked † are general knowledge, not checked.
 

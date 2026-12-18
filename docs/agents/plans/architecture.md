@@ -172,7 +172,7 @@ Milestone 2 already answers the notes' hook question, independent against weathe
 
 | Risk | Response |
 | --- | --- |
-| No open outage history found for Canada | Label Canadian results as extrapolated; see [scope.md](../scope.md#gaps) |
+| Inferred trips from hourly output are mislabelled | Vary the labelling rule; check it against CAISO, where causes are known; see [data-us.md](../data-us.md#traps) |
 | Fragility data is too sparse to identify weather effects | Prior-sensitivity runs; report intervals, not points |
 | Our own DAE solver is subtly wrong | Keep it narrow (swing plus algebraic network); compare offline before use |
 | Screening discards scenarios that would fail | Random audit at every level |

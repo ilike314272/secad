@@ -177,7 +177,7 @@ Derived by reading the notes; no code was run.
 
 ## Open modelling questions
 
-- **Canadian validation.** Scope is the US and Canada ([scope.md](scope.md)). No open history of Canadian outages was found, so Canadian failure results would be extrapolated from US fits.
+- **Canada is deferred.** Scope is the US for now ([scope.md](scope.md)).
 - **Hydro.** Reservoir level and inflow need their own slow states; the notes do not cover them.
-- **Fragility without GADS.** Unit-level failure data is restricted, so `θ` and `β` lean on priors. Results need prior-sensitivity runs.
+- **Fragility without GADS.** Open unit-level outage data exists for California (CAISO) and for reactors (NRC), and trips can be inferred from EPA hourly output ([data-us.md](data-us.md)). None gives labelled cold-weather failures for gas and coal units nationally, so results still need prior-sensitivity runs.
 - **Synthetic networks.** Real base cases are restricted. Line-level results on synthetic grids say nothing about real lines.

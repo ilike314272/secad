@@ -4,7 +4,7 @@ Start here before working on this repository.
 
 **Goal:** estimate the joint probability that grid components and system states meet given conditions, given stochastic exogenous drivers: `P(X_1 ∈ C_1, ..., X_n ∈ C_n | Y_1, ..., Y_m)`. Some `X` and `Y` are Markov states; some are fitted processes such as degradation over time.
 
-**Scope:** the United States and Canada, modelled by interconnection.
+**Scope:** the United States for now, modelled by interconnection. Canada is deferred.
 
 **Status (2026-12-18):** documentation only. No engine code exists, and no tool in templib has been built or run.
 
@@ -12,7 +12,8 @@ Start here before working on this repository.
 
 | Page | Contents |
 | --- | --- |
-| [scope.md](scope.md) | US and Canada: what that changes, Canadian data sources and gaps |
+| [data-us.md](data-us.md) | Tested US data sources that need no login, and what each can train |
+| [scope.md](scope.md) | US now; notes kept for adding Canada later |
 | [model.md](model.md) | The target quantity, state variables, Hamiltonian layer, estimators, corrections to the notes |
 | [limitations.md](limitations.md) | Why no templib tool is used, with evidence and licences |
 | [interoperability.md](interoperability.md) | How the tools connect, conventions, test cases, offline reference use |
