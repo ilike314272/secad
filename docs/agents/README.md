@@ -1,0 +1,53 @@
+# Agent documentation
+
+Start here before working on this repository.
+
+**Goal:** estimate the joint probability that grid components and system states meet given conditions, given stochastic exogenous drivers: `P(X_1 ∈ C_1, ..., X_n ∈ C_n | Y_1, ..., Y_m)`. Some `X` and `Y` are Markov states; some are fitted processes such as degradation over time.
+
+**Scope:** the United States and Canada, modelled by interconnection.
+
+**Status (2026-12-18):** documentation only. No engine code exists, and no tool in templib has been built or run.
+
+## Read in this order
+
+| Page | Contents |
+| --- | --- |
+| [scope.md](scope.md) | US and Canada: what that changes, Canadian data sources and gaps |
+| [model.md](model.md) | The target quantity, state variables, Hamiltonian layer, estimators, corrections to the notes |
+| [limitations.md](limitations.md) | Why no templib tool is used, with evidence and licences |
+| [interoperability.md](interoperability.md) | How the tools connect, conventions, test cases, offline reference use |
+| [plans/architecture.md](plans/architecture.md) | Modules, dependency rules, artifacts, milestones |
+| [plans/compute.md](plans/compute.md) | Alder Lake desktop and EPYC c8a.48xlarge |
+| [plans/webgl.md](plans/webgl.md) | Browser graphics |
+
+## Tool pages
+
+| Tool | Version in templib | Licence |
+| --- | --- | --- |
+| [PRAS](tools/pras.md) | 0.9.0 | MIT |
+| [PyPSA](tools/pypsa.md) | After 1.4.0, unreleased | MIT |
+| [MATPOWER](tools/matpower.md) | 8.1.1-dev | BSD 3-Clause; case data separate |
+| [pandapower](tools/pandapower.md) | 4.0.0 | BSD 3-Clause |
+| [OpenDSS](tools/opendss.md) | 11.0.0.1 | BSD 3-Clause; bundled KLU LGPL 2.1 |
+| [ANDES](tools/andes.md) | 2.0.0 or slightly later | GPL-3.0-or-later |
+| [PowerSimulationsDynamics.jl](tools/powersimulationsdynamics.md) | 0.16.2 | BSD 3-Clause |
+| [Dynawo](tools/dynawo.md) | 2.0.0 | MPL-2.0 |
+| [SUNDIALS](tools/sundials.md) | 7.9.0 | BSD 3-Clause |
+
+## Rules
+
+1. **Never link, import or ship anything from `templib/`.** It is git-ignored and temporary. Offline comparison goes in `python/pgref` only.
+2. **Do not copy or translate ANDES code** (GPL) or Dynawo files (MPL).
+3. **The desktop builds caches; it does not run production Monte Carlo.** That runs on EPYC. The browser only displays results.
+4. **No AVX-512 on the desktop.** It is an i7-12700F. Every kernel needs an AVX2 path and a scalar reference.
+5. **Random draws depend on scenario, step and entity**, never on thread, lane or machine.
+6. **Non-convergence, islanding and iteration limits are recorded outcomes**, never dropped samples.
+7. **Every probability is stored with its query type, sample count and standard error.**
+8. Synthetic networks are labelled as synthetic everywhere.
+
+## How far to trust these pages
+
+- Tool pages were written by one agent each, from source. A script confirmed that every `file:line` citation points to an existing file and line. The main claims in [limitations.md](limitations.md) were then checked by a second reader; most other details were not.
+- Defects described as "suspected" or "from reading" have not been reproduced.
+- Line numbers refer to the local templib snapshot, which has no recorded commit ids. They will drift if it is replaced.
+- Plans contain targets, not measurements.

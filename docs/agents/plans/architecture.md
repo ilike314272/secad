@@ -1,0 +1,180 @@
+# Architecture plan
+
+Status: plan. The repository contains no engine code yet.
+
+## Decisions
+
+| Decision | Reason |
+| --- | --- |
+| No templib tool is a build or run-time dependency | See [limitations.md](../limitations.md) |
+| Core in C++20 with a C ABI | One source for AVX2, AVX-512 and WebAssembly; callable from Python and the server |
+| Python only for fitting and data preparation | Never inside the Monte Carlo loop |
+| Immutable, content-addressed artifacts connect everything | Desktop, EPYC and web never need to be online together |
+| Static web app first, server optional | Published results are read-only files |
+
+General numerical libraries (BLAS, a sparse LU) are allowed behind an interface, because the decision concerns the power-system applications and SUNDIALS in templib. If the intent is to write those as well, only `pg-linalg` changes.
+
+## Layout
+
+```
+libs/
+  pg-simd      vector types, exp/log/sincos, dispatch
+  pg-rng       Philox, normals, stream keys
+  pg-linalg    BLAS and sparse LU interfaces, batched LU
+  pg-exo       OU, jump diffusion, regimes, spatial correlation
+  pg-markov    two-state, multi-state, semi-Markov age, Hawkes excitation
+  pg-degrade   Wiener, gamma, thermal aging
+  pg-grid      case model, DC, PTDF/LODF, islanding, AC
+  pg-dyn       swing DAE, energy function, critical energy
+  pg-limit     limit states as signed margins, structure functions
+  pg-mc        blocks, scheduler, importance sampling, splitting, estimators
+  pg-io        artifacts, manifests, tiles
+apps/
+  pg-cache     desktop: builds cache artifacts
+  pg-run       EPYC: runs Monte Carlo from a manifest
+  pg-server    optional: serves artifacts, queues runs
+  pg-web       browser: WebGL viewer
+python/
+  pgfit        fitting and data preparation, writes artifacts
+  pgref        offline comparison with templib tools; never shipped
+schemas/       versioned artifact and API schemas
+tests/
+```
+
+## Dependency rules
+
+```mermaid
+flowchart TD
+  simd[pg-simd] --> rng[pg-rng]
+  simd --> linalg[pg-linalg]
+  rng --> exo[pg-exo]
+  rng --> markov[pg-markov]
+  rng --> degrade[pg-degrade]
+  linalg --> grid[pg-grid]
+  grid --> dyn[pg-dyn]
+  dyn --> limit[pg-limit]
+  exo --> mc[pg-mc]
+  markov --> mc
+  degrade --> mc
+  limit --> mc
+  io[pg-io] --> mc
+  mc --> cache[pg-cache]
+  mc --> run[pg-run]
+  mc --> wasm[WebAssembly build]
+  io --> server[pg-server]
+  wasm --> web[pg-web]
+  server -. files or HTTP .-> web
+```
+
+1. Dependencies point one way. `pg-exo`, `pg-markov`, `pg-degrade` and `pg-grid` never include each other; `pg-mc` joins them.
+2. Libraries do no I/O, start no threads and own no global state. They work on caller-owned blocks. Only `pg-mc` schedules and only `pg-io` touches storage.
+3. `pg-web` sees tiles and the WebAssembly interface, never engine internals.
+4. A process model, limit state or estimator can be added without editing `pg-mc`, through the interfaces below.
+5. Continuous integration fails if a target links anything under `templib/`.
+
+## Interfaces
+
+Called once per block, so virtual dispatch cost is negligible. Sketch:
+
+```cpp
+struct BlockCtx { uint64_t first_scenario; uint32_t count; uint32_t step; double dt; StreamKey key; };
+
+struct Process {                         // OU, Markov chain, degradation, Hawkes
+  virtual StateLayout layout() const = 0;                    // variables it owns
+  virtual void init(const BlockCtx&, StateView) const = 0;
+  virtual void step(const BlockCtx&, ConstStateView in, StateView own) const = 0;
+};
+struct LimitState {                      // margin <= 0 means failed
+  virtual void margin(const BlockCtx&, ConstStateView, double* g) const = 0;
+};
+struct Estimator {
+  virtual void observe(const BlockCtx&, ConstStateView, const double* log_w) = 0;
+  virtual void merge(const Estimator&) = 0;                  // in block-id order
+};
+```
+
+Each process declares what it reads and writes. `pg-mc` sorts them at startup and rejects undeclared cycles. The one intended cycle, flow → trip → flow, is an explicit inner loop with an iteration limit. Reaching the limit is recorded as its own outcome, not dropped.
+
+## Artifacts and cache
+
+| Artifact | Built by | Used by |
+| --- | --- | --- |
+| `params`: seasonal, OU, tail, fragility draws | `pgfit` on desktop | `pg-run`, WebAssembly |
+| `network`: case, ordering, factors, PTDF/LODF rows | `pg-cache` | `pg-run` |
+| `tables`: transition matrices, ratings, energy barriers | `pg-cache` | `pg-run`, WebAssembly |
+| `surrogate`: weights and validity region | `pgfit` on desktop | `pg-run` |
+| `blocks`: per-block estimator states | `pg-run` | merge step |
+| `result`: merged estimates and replay ids | `pg-run` | `pg-cache`, web |
+| `tiles`: GPU-ready textures | `pg-cache` | `pg-web` |
+
+**Key:** a hash of schema version, kernel version, all input hashes and parameters. Nothing is overwritten. If an input changes the key changes, so a stale cache cannot be used by accident.
+
+**Manifest:** inputs, units, build id, instruction set, precision tier (`bitwise` or `tolerance`), seed range, data licences and attribution. `pg-run` refuses a manifest with missing or mismatched hashes.
+
+**Formats:** JSON manifest, raw little-endian arrays aligned to 64 bytes for memory mapping, Parquet for tables people will query. Write to a temporary name, then rename.
+
+## Data flow
+
+```mermaid
+sequenceDiagram
+  participant D as Desktop (pgfit, pg-cache)
+  participant O as Object storage
+  participant E as EPYC (pg-run)
+  participant W as Browser (pg-web)
+  D->>O: params, network, tables + manifest
+  E->>O: fetch and verify
+  E->>E: Monte Carlo blocks
+  E->>O: blocks, result
+  D->>O: fetch result
+  D->>O: tiles
+  W->>O: tiles only
+```
+
+## Server
+
+Start without one. Add `pg-server` when users need to submit runs or data becomes too large for static hosting.
+
+- Read endpoints return immutable artifacts by hash, cached indefinitely.
+- `POST /runs` accepts a manifest reference, not arbitrary parameters, and needs authentication and a spending limit, because it starts a paid instance.
+- The server never computes. It queues work for `pg-run`.
+
+## Verification
+
+| Level | Check |
+| --- | --- |
+| Kernels | Scalar against SIMD; known distributions |
+| Processes | OU stationary moments, two-state availability `μ/(λ+μ)`, Wiener first-passage mean |
+| Network | Kirchhoff residuals; LODF against a full re-solve with the line removed |
+| Dynamics | Energy conserved at zero damping, and falling under damping; one-machine equal-area criterion |
+| Joint probability | Exact enumeration of `2^n` states on a small system |
+| Estimators | Importance sampling and splitting against brute force at moderate probability |
+| System | Offline comparison with templib tools, through `pgref` |
+| Reality | Hold out Uri (2021) and Elliott (2022) entirely |
+
+[interoperability.md](../interoperability.md#offline-reference-use) says which tool can check which quantity.
+
+## Milestones
+
+| # | Deliverable | Done when |
+| --- | --- | --- |
+| 1 | `pg-simd`, `pg-rng` | AVX2 and scalar match; AVX-512 checked on an EPYC instance |
+| 2 | `pg-exo`, `pg-markov`, `pg-degrade`, estimators | Closed-form checks pass; exact `2^n` comparison passes |
+| 3 | `pg-grid` DC, LODF, islanding | Matches a full re-solve on `case118` and `case_ACTIVSg2000` |
+| 4 | `pg-io`, `pg-cache`, `pg-run` | Artifact built on the desktop runs unchanged on EPYC |
+| 5 | Cascades, rare events | Tested on `case39` and `case_ACTIVSg2000`, which have line ratings (`case118` has none). Splitting agrees with brute force; random audit of unflagged scenarios reported |
+| 6 | `pg-web` with tiles | Replay meets the [WebGL budgets](webgl.md#budgets) |
+| 7 | AC, energy function, swing DAE | Equal-area and energy checks pass; offline reference comparison |
+| 8 | Elliott study | Held-out evaluation published with uncertainty |
+
+Milestone 2 already answers the notes' hook question, independent against weather-conditioned `P(>= k)`, without any network model.
+
+## Risks
+
+| Risk | Response |
+| --- | --- |
+| No open outage history found for Canada | Label Canadian results as extrapolated; see [scope.md](../scope.md#gaps) |
+| Fragility data is too sparse to identify weather effects | Prior-sensitivity runs; report intervals, not points |
+| Our own DAE solver is subtly wrong | Keep it narrow (swing plus algebraic network); compare offline before use |
+| Screening discards scenarios that would fail | Random audit at every level |
+| EPYC time spent on debugging | Everything runs first on the desktop with few blocks |
+| Copyleft code leaks in | `pgref` is isolated and never shipped; see [licences](../limitations.md#licences) |
