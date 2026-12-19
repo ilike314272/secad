@@ -1,4 +1,4 @@
-# us-ca-powergrid-ml
+# secad
 
 **How likely is it that a power grid copes with stress?** Draw a network, describe the weather and how equipment fails, ask a question, and get a probability with its uncertainty.
 
