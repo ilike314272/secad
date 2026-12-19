@@ -1,5 +1,5 @@
 # pg-grid: network kernels. A static library for pg-mc, and the same code as a shared one for Python.
-set(sources src/sparse.cpp src/network.cpp src/qp.cpp src/dynamics.cpp src/weather.cpp)
+set(sources src/sparse.cpp src/network.cpp src/batch.cpp src/qp.cpp src/dynamics.cpp src/weather.cpp)
 add_library(pg_grid STATIC ${sources})
 add_library(pg::grid ALIAS pg_grid)
 add_library(pg_grid_shared SHARED ${sources})

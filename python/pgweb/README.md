@@ -27,6 +27,8 @@ python tools/protogen.py
 
 That writes the Python, C++ and JavaScript codecs. It does not need `protoc`. If `protoc` is on the PATH, the tests also check that both read the schema identically.
 
+`POST /api/fit` takes a `FitRequest` with a time series and returns a `FitResult`. It runs [`pgprob`](../pgprob/README.md).
+
 ## Where inputs go in the editor
 
 | Input | Place |
@@ -34,6 +36,9 @@ That writes the Python, C++ and JavaScript codecs. It does not need `protoc`. If
 | Exogenous: weather drivers, correlations, observed paths | **Weather** tab |
 | Endogenous: ratings, failure and repair, wear, thermal lag, weather effects | **Network** tab, after selecting an element |
 | Conditions `X` and `Y`, scenarios, steps, seed | **Question** tab |
+| Time-series data, as a CSV file | **Fit to a data file**, next to a driver or a component's wear |
+
+For each driver, choose a distribution yourself or let the data choose. For wear, the fit gives the rate, its uncertainty, the process and the remaining life of each unit. Nothing changes in the study until you accept the fit.
 
 The nine-bus example uses a textbook layout with **made-up** ratings, failure rates and weather effects. Its percentages say nothing about a real grid.
 

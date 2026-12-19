@@ -34,6 +34,8 @@ int main() {
     for (size_t i = 0; i < n; ++i) { xf[i] = (float)x[i]; yf[i] = (float)y[i]; }
     std::vector<uint64_t> bits(n / 64);
     std::vector<double> table(2001, 1.0);
+    std::vector<uint8_t> flag(n);
+    const double branch[8] = {1, -9, -1, 9, -1, 9, 1, -9};
     uint32_t step = 0;
     volatile double sink = 0;
 
@@ -57,6 +59,12 @@ int main() {
         {"dpack", [&] { sink = sink + (double)pgm_dpack(n, x.data(), bits.data(), o.data()); }},
         {"dlut", [&] { pgm_dlut(n, x.data(), 0, 2000, 2001, table.data(), o.data()); }},
         {"dpoisson_nll", [&] { sink = sink + pgm_dpoisson_nll(n, x.data(), y.data(), nullptr, o.data()); }},
+        {"dloading", [&] { pgm_dloading(n, 2, 0.1, x.data(), y.data(), x.data(), o.data()); }},
+        {"dac_loading", [&] { pgm_dac_loading(n, branch, x.data(), y.data(), y.data(), x.data(), 100, x.data(), o.data()); }},
+        {"dhinge", [&] { pgm_dhinge(n, 0.1, 0.5, 1, x.data(), o.data()); }},
+        {"dbetween", [&] { pgm_dbetween(n, x.data(), 0.2, 0.8, flag.data()); }},
+        {"dmarkov_rates", [&] { std::copy(x.begin(), x.end(), z.begin()); pgm_dmarkov_rates(n, 0.1, 1, z.data(), o.data()); }},
+        {"dmarkov_flip", [&] { pgm_dmarkov_flip(n, x.data(), y.data(), y.data(), 0, flag.data()); }},
     };
     const int top = pgm_best_isa();
     std::printf("ns per element, one thread, n = %zu\n%-24s", n, "kernel");
@@ -71,6 +79,61 @@ int main() {
     std::printf("standard library, same machine: exp %.3f, cos %.3f\n",
                 seconds([&] { for (size_t i = 0; i < n; ++i) lib[i] = std::exp(x[i]); sink = sink + lib[7]; }) / (double)n * 1e9,
                 seconds([&] { for (size_t i = 0; i < n; ++i) lib[i] = std::cos(x[i]); sink = sink + lib[7]; }) / (double)n * 1e9);
+
+    // Inner loops over scenario lanes: the assembly against the same loop written in C++ and compiled for the same instruction set.
+    constexpr int64_t rows_l = 48, machines = 10, stages = 6;
+    std::vector<double> big(64 * 64), lx(8 * rows_l * rows_l), rhs(16), out8(64), ks(stages * 2 * machines * 8);
+    pgm_duniform(1, 0, big.size(), 0, 5, big.data());
+    for (size_t i = 0; i < lx.size(); ++i) lx[i] = 1e-3 * big[i % big.size()];
+    std::vector<int64_t> lp{0};
+    std::vector<int32_t> li, ui, idx;
+    for (int32_t i = 0; i < rows_l; ++i) {  // three entries per column, as in power networks
+        for (int32_t j = i + 1; j < rows_l && j < i + 10; j += 3) li.push_back(64 * j);
+        lp.push_back((int64_t)li.size());
+        if (i % 4 == 0 && i + 1 < rows_l) ui.push_back(i);
+    }
+    for (int32_t i = 0; i < 8; ++i) idx.push_back(i * 7 % 64);
+    const pgm_l8 l = {lp.data(), li.data(), lx.data()};
+    const double *stage[stages];
+    for (int j = 0; j < stages; ++j) stage[j] = ks.data() + j * 2 * machines * 8;
+    const pgm_rk8 rk = {big.data(), big.data() + 8, big.data() + 2048};
+    std::vector<double> work(big);
+    uint64_t key[20];
+    for (uint64_t &k : key) k = 2654435761u * (uint64_t)(&k - key + 1) % 4294967296u;
+    std::vector<uint64_t> numbers(16 * 64);
+    std::printf("\nassembly against compiled, ns per call%10s%10s%8s\n", "assembly", "compiled", "gain");
+    for (int i = 1; i <= top; ++i) {
+        pgm_set_isa((pgm_isa)i);
+        const pgm_table *k = pgm_kernels();
+        const auto compare = [&](const char *name, const std::function<void()> &fast, const std::function<void()> &plain) {
+            const double a = seconds(fast) * 1e9, c = seconds(plain) * 1e9;
+            std::printf("%-7s%-31s%10.1f%10.1f%7.2fx\n", pgm_isa_name((pgm_isa)i), name, a, c, c / a);
+        };
+#define PAIR(name, kernel, ...) compare(name, [&] { k->kernel(__VA_ARGS__); }, [&] { k->kernel##_c(__VA_ARGS__); })
+        PAIR("LU elimination, 12 columns", lu8_eliminate, ui.data(), (int64_t)ui.size(), work.data(), big.data(), rhs.data(), &l);
+        PAIR("LU back substitution, 48 rows", lu8_back, rows_l, &l, work.data());
+        PAIR("sparse row, 8 x 32 lanes", sparse32, (int64_t)idx.size(), idx.data(), big.data(), big.data(), (int64_t)40, out8.data(), 0.5);
+        PAIR("swing sums, 10 machines", swing8, machines, big.data(), big.data() + 64, big.data() + 128, big.data() + 1024, (int64_t)64, out8.data());
+        PAIR("Runge-Kutta stage, 160 values", rk8, (int64_t)(2 * machines), stages, big.data(), stage, (int64_t)0, &rk);
+        PAIR("Philox, 64 x 8 numbers", philox, (int64_t)64, (uint64_t)0, key, numbers.data(), (uint64_t)1, (uint64_t)2);
+#undef PAIR
+    }
+
+    // A whole differential equation: ten machines swinging for one second in 64 scenarios.
+    constexpr size_t count = 10, lanes = 64;
+    std::vector<double> g(count * count), sus(count * count), power(count), damping(count, 0.002), inverse(count), start(2 * count * lanes), state, hs(lanes), space(2 * count * lanes);
+    for (size_t i = 0; i < count * count; ++i) { g[i] = i % (count + 1) ? 0.05 : 0.2; sus[i] = i % (count + 1) ? 0.8 + 0.4 * big[i] : 0; }
+    for (size_t i = 0; i < count; ++i) { power[i] = 0.4 + 0.5 * big[i]; inverse[i] = 60 + 40 * big[i + 20]; }
+    for (size_t i = 0; i < count * lanes; ++i) start[i] = big[i % big.size()];
+    const pgm_swing swing = {count, g.data(), sus.data(), power.data(), damping.data(), inverse.data(), nullptr};
+    struct Ode { const pgm_swing *m; double *work; } ode = {&swing, space.data()};
+    const pgm_ode_batch rate = [](void *c, size_t w, const double *, const double *y0, double *dy) { const Ode *e = (const Ode *)c; pgm_dswing_rate(e->m, w, y0, dy, e->work); return 0; };
+    std::printf("\nten machines, 1 s, 64 scenarios at 1e-6, microseconds per scenario:");
+    for (int i = 0; i <= top; ++i) {
+        pgm_set_isa((pgm_isa)i);
+        std::printf("  %s %.1f", pgm_isa_name((pgm_isa)i), seconds([&] { state = start; std::fill(hs.begin(), hs.end(), 1e-3); pgm_dopri5_resume(rate, &ode, 2 * count, lanes, 0, 1, hs.data(), 1e-6, 1e-8, 100000, state.data(), nullptr); sink = sink + state[0]; }) / (double)lanes * 1e6);
+    }
+    std::printf("\n");
 
     const size_t m = 768;
     std::vector<double> a(m * m, 0.5), b(m * m, 0.25), c(m * m);

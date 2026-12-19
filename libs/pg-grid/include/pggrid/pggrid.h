@@ -55,6 +55,12 @@ PGG_API int pgg_n1(const pgg_case *c, double *loading, int32_t *where);
  * flow is branches x 4 (P and Q entering at `from`, then at `to`); bus_q is the generators' MVAr per bus;
  * bus_p their MW, which differs from pg only at reference buses. Returns the number of iterations. */
 PGG_API int pgg_ac_flow(const pgg_case *c, int enforce_q, double tolerance, double *vm, double *va, double *flow, double *bus_p, double *bus_q);
+/* AC flow of `count` variants of one case, eight at a time and always with reactive limits. pd and qd are count x buses, pg and
+ * gen_on count x gens, branch_on count x branches; each may be NULL to keep the values of the case. vm and va are count x
+ * buses: first guesses that receive the solutions, or NaN where steps[j] is negative because none was found. Returns how many
+ * were solved. A variant's result does not depend on the others. */
+PGG_API int pgg_ac_flow_many(const pgg_case *c, size_t count, const double *pd, const double *qd, const double *pg, const uint8_t *gen_on,
+                             const uint8_t *branch_on, double tolerance, double *vm, double *va, int32_t *steps);
 /* Distance to voltage collapse: the largest t for which the flow with all loads and generation multiplied by
  * 1 + t still has a solution, up to t_max, to within `accuracy`. */
 PGG_API int pgg_loading_margin(const pgg_case *c, int enforce_q, double t_max, double accuracy, double *margin);

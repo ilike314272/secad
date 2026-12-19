@@ -28,62 +28,97 @@ _FILE = descriptor_pool.Default().AddSerializedFile(
     b' \x01(\rR\x03bus\x12\x0c\n\x01x\x18\x04 \x01(\x01R\x01x\x12\x0c\n\x01y\x18\x05 \x01(\x01R\x01y\x12\x1b\n\tdemand_mw\x18\x06 \x01(\x01R\x08demandMw\x12\x1f\n\x0bda'
     b'ily_swing\x18\x07 \x01(\x01R\ndailySwing\x12\x1b\n\tpeak_hour\x18\x08 \x01(\x01R\x08peakHour\x12;\n\x0edemand_effec'
     b'ts\x18\t \x03(\x0b2\x14.powergrid.v1.EffectR\rdemandEffects\x12\x1f\n\x0bdemand_mvar\x18\n \x01(\x01R\ndema'
-    b'ndMvar"\xb0\x02\n\x0bReliability\x12*\n\x11failures_per_year\x18\x01 \x01(\x01R\x0ffailuresPerYear\x12!\n\x0cre'
+    b'ndMvar"\xba\x03\n\x0bReliability\x12*\n\x11failures_per_year\x18\x01 \x01(\x01R\x0ffailuresPerYear\x12!\n\x0cre'
     b'pair_hours\x18\x02 \x01(\x01R\x0brepairHours\x12.\n\x07effects\x18\x03 \x03(\x0b2\x14.powergrid.v1.EffectR\x07ef'
     b'fects\x12\x1d\n\nstarts_out\x18\x04 \x01(\x08R\tstartsOut\x12!\n\x0cinitial_wear\x18\x05 \x01(\x01R\x0binitialWear\x12'
     b' \n\x0cwear_per_day\x18\x06 \x01(\x01R\nwearPerDay\x12\x1d\n\nwear_sigma\x18\x07 \x01(\x01R\twearSigma\x12\x1f\n\x0bwear'
-    b'_effect\x18\x08 \x01(\x01R\nwearEffect"\x9d\x01\n\x07Thermal\x12%\n\x0eambient_driver\x18\x01 \x01(\rR\rambientDr'
-    b'iver\x12\x1b\n\tambient_c\x18\x02 \x01(\x01R\x08ambientC\x12\x15\n\x06rise_c\x18\x03 \x01(\x01R\x05riseC\x12\x1b\n\ttau_hours\x18\x04 '
-    b'\x01(\x01R\x08tauHours\x12\x1a\n\x08exponent\x18\x05 \x01(\x01R\x08exponent"\x88\x01\n\x06Effect\x12\x16\n\x06driver\x18\x01 \x01(\rR\x06dr'
-    b'iver\x12 \n\x0bcoefficient\x18\x02 \x01(\x01R\x0bcoefficient\x12\x1c\n\treference\x18\x03 \x01(\x01R\treference\x12&\n\x04'
-    b'side\x18\x04 \x01(\x0e2\x12.powergrid.v1.SideR\x04side"\xcd\x02\n\x06Driver\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n\x04name\x18'
-    b'\x02 \x01(\tR\x04name\x12\x12\n\x04unit\x18\x03 \x01(\tR\x04unit\x12\x12\n\x04mean\x18\x04 \x01(\x01R\x04mean\x12\x1f\n\x0bdaily_swing\x18\x05 \x01(\x01'
-    b"R\ndailySwing\x12\x1b\n\tpeak_hour\x18\x06 \x01(\x01R\x08peakHour\x12\x14\n\x05sigma\x18\x07 \x01(\x01R\x05sigma\x12'\n\x0frever"
-    b"sion_hours\x18\x08 \x01(\x01R\x0ereversionHours\x12\x1f\n\x0bfixed_start\x18\t \x01(\x08R\nfixedStart\x12'\n\x0fsta"
-    b'rt_deviation\x18\n \x01(\x01R\x0estartDeviation\x12\x1a\n\x08observed\x18\x0b \x03(\x01R\x08observed\x12\x14\n\x05shift\x18'
-    b'\x0c \x01(\x01R\x05shift";\n\x0bCorrelation\x12\x0c\n\x01a\x18\x01 \x01(\rR\x01a\x12\x0c\n\x01b\x18\x02 \x01(\rR\x01b\x12\x10\n\x03rho\x18\x03 \x01(\x01R\x03rh'
-    b'o"\xd9\x01\n\tCondition\x122\n\x08quantity\x18\x01 \x01(\x0e2\x16.powergrid.v1.QuantityR\x08quantity\x12\x18\n\x07e'
-    b'lement\x18\x02 \x01(\rR\x07element\x128\n\ncomparison\x18\x03 \x01(\x0e2\x18.powergrid.v1.ComparisonR\ncom'
-    b'parison\x12\x1c\n\tthreshold\x18\x04 \x01(\x01R\tthreshold\x12&\n\x04when\x18\x05 \x01(\x0e2\x12.powergrid.v1.WhenR'
-    b'\x04when"\xcf\x01\n\x0bRunSettings\x12\x1c\n\tscenarios\x18\x01 \x01(\rR\tscenarios\x12\x14\n\x05steps\x18\x02 \x01(\rR\x05step'
-    b's\x12$\n\x0ehours_per_step\x18\x03 \x01(\x01R\x0choursPerStep\x12\x1d\n\nstart_hour\x18\x04 \x01(\x01R\tstartHour\x12\x12'
-    b'\n\x04seed\x18\x05 \x01(\rR\x04seed\x12\x0e\n\x02ac\x18\x06 \x01(\x08R\x02ac\x12#\n\rfailure_boost\x18\x07 \x01(\x01R\x0cfailureBoost"'
-    b'\x86\x01\n\x08Estimate\x12 \n\x0bprobability\x18\x01 \x01(\x01R\x0bprobability\x12%\n\x0estandard_error\x18\x02 \x01(\x01R\r'
-    b'standardError\x12\x19\n\x08upper_95\x18\x03 \x01(\x01R\x07upper95\x12\x16\n\x06events\x18\x04 \x01(\rR\x06events"\xa6\x01\n\x0cBra'
-    b'nchResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12*\n\x11mean_peak_loading\x18\x02 \x01(\x01R\x0fmeanPeakLoading\x121\n'
-    b"\x14overload_probability\x18\x03 \x01(\x01R\x13overloadProbability\x12'\n\x0fout_probability\x18\x04 \x01("
-    b'\x01R\x0eoutProbability"J\n\x0fGeneratorResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12\'\n\x0fout_probability\x18'
-    b'\x02 \x01(\x01R\x0eoutProbability"\x7f\n\tBusResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x122\n\x15expected_unserved_'
-    b'mwh\x18\x02 \x01(\x01R\x13expectedUnservedMwh\x12.\n\x13mean_lowest_voltage\x18\x03 \x01(\x01R\x11meanLowestV'
-    b'oltage"B\n\x0cDriverResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n\x04mean\x18\x02 \x03(\x01R\x04mean\x12\x0e\n\x02sd\x18\x03 \x03(\x01R\x02'
-    b'sd"\xc9\x06\n\x06Result\x12,\n\x05joint\x18\x01 \x01(\x0b2\x16.powergrid.v1.EstimateR\x05joint\x120\n\x07targets\x18\x02'
-    b' \x03(\x0b2\x16.powergrid.v1.EstimateR\x07targets\x12,\n\x05given\x18\x03 \x01(\x0b2\x16.powergrid.v1.Esti'
-    b'mateR\x05given\x12+\n\x11effective_samples\x18\x04 \x01(\x01R\x10effectiveSamples\x120\n\x14largest_weig'
-    b'ht_share\x18\x05 \x01(\x01R\x12largestWeightShare\x12"\n\rjoint_by_step\x18\x06 \x03(\x01R\x0bjointByStep\x126'
-    b'\n\x08branches\x18\x07 \x03(\x0b2\x1a.powergrid.v1.BranchResultR\x08branches\x12=\n\ngenerators\x18\x08 \x03'
-    b'(\x0b2\x1d.powergrid.v1.GeneratorResultR\ngenerators\x12-\n\x05buses\x18\t \x03(\x0b2\x17.powergrid'
-    b'.v1.BusResultR\x05buses\x124\n\x07drivers\x18\n \x03(\x0b2\x1a.powergrid.v1.DriverResultR\x07drive'
-    b'rs\x122\n\x15expected_unserved_mwh\x18\x0b \x01(\x01R\x13expectedUnservedMwh\x122\n\x08unserved\x18\x0c \x01(\x0b'
-    b'2\x16.powergrid.v1.EstimateR\x08unserved\x12\x1c\n\tscenarios\x18\r \x01(\rR\tscenarios\x12,\n\x12casc'
-    b"ade_limit_hits\x18\x0e \x01(\rR\x10cascadeLimitHits\x12'\n\x0felapsed_seconds\x18\x0f \x01(\x01R\x0eelapsed"
-    b"Seconds\x12\x18\n\x07threads\x18\x10 \x01(\rR\x07threads\x12'\n\x0finstruction_set\x18\x11 \x01(\tR\x0einstructionS"
-    b'et\x122\n\x08collapse\x18\x12 \x01(\x0b2\x16.powergrid.v1.EstimateR\x08collapse"Q\n\tStudyInfo\x12\x12\n\x04n'
-    b'ame\x18\x01 \x01(\tR\x04name\x12\x14\n\x05bytes\x18\x02 \x01(\rR\x05bytes\x12\x1a\n\x08modified\x18\x03 \x01(\x01R\x08modified">\n\tStu'
-    b"dyList\x121\n\x07studies\x18\x01 \x03(\x0b2\x17.powergrid.v1.StudyInfoR\x07studies*'\n\nBranchKind\x12"
-    b'\x08\n\x04LINE\x10\x00\x12\x0f\n\x0bTRANSFORMER\x10\x01*&\n\x04Side\x12\x08\n\x04BOTH\x10\x00\x12\t\n\x05ABOVE\x10\x01\x12\t\n\x05BELOW\x10\x02*\xee\x01\n\x08Q'
-    b'uantity\x12\x12\n\x0eBRANCH_LOADING\x10\x00\x12\x16\n\x12BRANCH_TEMPERATURE\x10\x01\x12\x0e\n\nBRANCH_OUT\x10\x02\x12\x11\n\rG'
-    b'ENERATOR_OUT\x10\x03\x12\x12\n\x0eGENERATORS_OUT\x10\x04\x12\x10\n\x0cBRANCHES_OUT\x10\x05\x12\x0f\n\x0bUNSERVED_MW\x10\x06\x12\x10\n'
-    b'\x0cDRIVER_VALUE\x10\x07\x12\x12\n\x0eGENERATOR_WEAR\x10\x08\x12\x0f\n\x0bBRANCH_WEAR\x10\t\x12\x0f\n\x0bBUS_VOLTAGE\x10\n\x12\x14\n'
-    b"\x10VOLTAGE_COLLAPSE\x10\x0b*'\n\nComparison\x12\x0c\n\x08AT_LEAST\x10\x00\x12\x0b\n\x07AT_MOST\x10\x01*3\n\x04When\x12\x0c\n\x08"
-    b'ANY_STEP\x10\x00\x12\x0e\n\nEVERY_STEP\x10\x01\x12\r\n\tLAST_STEP\x10\x02b\x06proto3'
+    b'_effect\x18\x08 \x01(\x01R\nwearEffect\x12<\n\x0cwear_process\x18\t \x01(\x0e2\x19.powergrid.v1.WearProce'
+    b'ssR\x0bwearProcess\x12\x1d\n\nwear_limit\x18\n \x01(\x01R\twearLimit\x12+\n\x12wear_per_day_error\x18\x0b \x01'
+    b'(\x01R\x0fwearPerDayError"\x9d\x01\n\x07Thermal\x12%\n\x0eambient_driver\x18\x01 \x01(\rR\rambientDriver\x12\x1b'
+    b'\n\tambient_c\x18\x02 \x01(\x01R\x08ambientC\x12\x15\n\x06rise_c\x18\x03 \x01(\x01R\x05riseC\x12\x1b\n\ttau_hours\x18\x04 \x01(\x01R\x08t'
+    b'auHours\x12\x1a\n\x08exponent\x18\x05 \x01(\x01R\x08exponent"\x88\x01\n\x06Effect\x12\x16\n\x06driver\x18\x01 \x01(\rR\x06driver\x12 '
+    b'\n\x0bcoefficient\x18\x02 \x01(\x01R\x0bcoefficient\x12\x1c\n\treference\x18\x03 \x01(\x01R\treference\x12&\n\x04side\x18\x04'
+    b' \x01(\x0e2\x12.powergrid.v1.SideR\x04side"\xa2\x01\n\x0cDistribution\x12,\n\x06family\x18\x01 \x01(\x0e2\x14.powerg'
+    b'rid.v1.FamilyR\x06family\x12\x1a\n\x08location\x18\x02 \x01(\x01R\x08location\x12\x14\n\x05scale\x18\x03 \x01(\x01R\x05scale\x12'
+    b'\x14\n\x05shape\x18\x04 \x01(\x01R\x05shape\x12\x1c\n\tquantiles\x18\x05 \x03(\x01R\tquantiles"\x8d\x03\n\x06Driver\x12\x0e\n\x02id\x18\x01 \x01'
+    b'(\rR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n\x04unit\x18\x03 \x01(\tR\x04unit\x12\x12\n\x04mean\x18\x04 \x01(\x01R\x04mean\x12\x1f\n\x0bda'
+    b'ily_swing\x18\x05 \x01(\x01R\ndailySwing\x12\x1b\n\tpeak_hour\x18\x06 \x01(\x01R\x08peakHour\x12\x14\n\x05sigma\x18\x07 \x01(\x01R'
+    b"\x05sigma\x12'\n\x0freversion_hours\x18\x08 \x01(\x01R\x0ereversionHours\x12\x1f\n\x0bfixed_start\x18\t \x01(\x08R\nfi"
+    b"xedStart\x12'\n\x0fstart_deviation\x18\n \x01(\x01R\x0estartDeviation\x12\x1a\n\x08observed\x18\x0b \x03(\x01R\x08obs"
+    b'erved\x12\x14\n\x05shift\x18\x0c \x01(\x01R\x05shift\x12>\n\x0cdistribution\x18\r \x01(\x0b2\x1a.powergrid.v1.Distrib'
+    b'utionR\x0cdistribution";\n\x0bCorrelation\x12\x0c\n\x01a\x18\x01 \x01(\rR\x01a\x12\x0c\n\x01b\x18\x02 \x01(\rR\x01b\x12\x10\n\x03rho\x18\x03 '
+    b'\x01(\x01R\x03rho"\xef\x01\n\tCondition\x122\n\x08quantity\x18\x01 \x01(\x0e2\x16.powergrid.v1.QuantityR\x08quanti'
+    b'ty\x12\x18\n\x07element\x18\x02 \x01(\rR\x07element\x128\n\ncomparison\x18\x03 \x01(\x0e2\x18.powergrid.v1.Comparis'
+    b'onR\ncomparison\x12\x1c\n\tthreshold\x18\x04 \x01(\x01R\tthreshold\x12&\n\x04when\x18\x05 \x01(\x0e2\x12.powergrid.v'
+    b'1.WhenR\x04when\x12\x14\n\x05upper\x18\x06 \x01(\x01R\x05upper"\xcf\x01\n\x0bRunSettings\x12\x1c\n\tscenarios\x18\x01 \x01(\rR\ts'
+    b'cenarios\x12\x14\n\x05steps\x18\x02 \x01(\rR\x05steps\x12$\n\x0ehours_per_step\x18\x03 \x01(\x01R\x0choursPerStep\x12\x1d\n\n'
+    b'start_hour\x18\x04 \x01(\x01R\tstartHour\x12\x12\n\x04seed\x18\x05 \x01(\rR\x04seed\x12\x0e\n\x02ac\x18\x06 \x01(\x08R\x02ac\x12#\n\rfailu'
+    b're_boost\x18\x07 \x01(\x01R\x0cfailureBoost"\x86\x01\n\x08Estimate\x12 \n\x0bprobability\x18\x01 \x01(\x01R\x0bprobabil'
+    b'ity\x12%\n\x0estandard_error\x18\x02 \x01(\x01R\rstandardError\x12\x19\n\x08upper_95\x18\x03 \x01(\x01R\x07upper95\x12\x16\n'
+    b'\x06events\x18\x04 \x01(\rR\x06events"\xc8\x01\n\x0cBranchResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12*\n\x11mean_peak_load'
+    b'ing\x18\x02 \x01(\x01R\x0fmeanPeakLoading\x121\n\x14overload_probability\x18\x03 \x01(\x01R\x13overloadProbab'
+    b"ility\x12'\n\x0fout_probability\x18\x04 \x01(\x01R\x0eoutProbability\x12 \n\x0cjoint_if_out\x18\x05 \x01(\x01R\njo"
+    b'intIfOut"l\n\x0fGeneratorResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12\'\n\x0fout_probability\x18\x02 \x01(\x01R\x0eou'
+    b'tProbability\x12 \n\x0cjoint_if_out\x18\x03 \x01(\x01R\njointIfOut"\x7f\n\tBusResult\x12\x0e\n\x02id\x18\x01 \x01(\rR'
+    b'\x02id\x122\n\x15expected_unserved_mwh\x18\x02 \x01(\x01R\x13expectedUnservedMwh\x12.\n\x13mean_lowest_v'
+    b'oltage\x18\x03 \x01(\x01R\x11meanLowestVoltage"B\n\x0cDriverResult\x12\x0e\n\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n\x04mean\x18'
+    b'\x02 \x03(\x01R\x04mean\x12\x0e\n\x02sd\x18\x03 \x03(\x01R\x02sd"e\n\x07Outcome\x12\x1c\n\tquantiles\x18\x01 \x03(\x01R\tquantiles\x12\x10\n\x03'
+    b'low\x18\x02 \x03(\x01R\x03low\x12\x16\n\x06middle\x18\x03 \x03(\x01R\x06middle\x12\x12\n\x04high\x18\x04 \x03(\x01R\x04high"\xa1\x01\n\x08Response\x12'
+    b'\x16\n\x06driver\x18\x01 \x01(\rR\x06driver\x12/\n\x07summary\x18\x02 \x01(\x0e2\x15.powergrid.v1.SummaryR\x07summary'
+    b'\x12\x14\n\x05share\x18\x03 \x01(\x01R\x05share\x12\x14\n\x05value\x18\x04 \x03(\x01R\x05value\x12 \n\x0bprobability\x18\x05 \x03(\x01R\x0bproba'
+    b'bility"\xb2\x07\n\x06Result\x12,\n\x05joint\x18\x01 \x01(\x0b2\x16.powergrid.v1.EstimateR\x05joint\x120\n\x07targe'
+    b'ts\x18\x02 \x03(\x0b2\x16.powergrid.v1.EstimateR\x07targets\x12,\n\x05given\x18\x03 \x01(\x0b2\x16.powergrid.v1.'
+    b'EstimateR\x05given\x12+\n\x11effective_samples\x18\x04 \x01(\x01R\x10effectiveSamples\x120\n\x14largest_'
+    b'weight_share\x18\x05 \x01(\x01R\x12largestWeightShare\x12"\n\rjoint_by_step\x18\x06 \x03(\x01R\x0bjointBySt'
+    b'ep\x126\n\x08branches\x18\x07 \x03(\x0b2\x1a.powergrid.v1.BranchResultR\x08branches\x12=\n\ngenerators'
+    b'\x18\x08 \x03(\x0b2\x1d.powergrid.v1.GeneratorResultR\ngenerators\x12-\n\x05buses\x18\t \x03(\x0b2\x17.power'
+    b'grid.v1.BusResultR\x05buses\x124\n\x07drivers\x18\n \x03(\x0b2\x1a.powergrid.v1.DriverResultR\x07d'
+    b'rivers\x122\n\x15expected_unserved_mwh\x18\x0b \x01(\x01R\x13expectedUnservedMwh\x122\n\x08unserved\x18\x0c'
+    b' \x01(\x0b2\x16.powergrid.v1.EstimateR\x08unserved\x12\x1c\n\tscenarios\x18\r \x01(\rR\tscenarios\x12,\n\x12'
+    b"cascade_limit_hits\x18\x0e \x01(\rR\x10cascadeLimitHits\x12'\n\x0felapsed_seconds\x18\x0f \x01(\x01R\x0eela"
+    b"psedSeconds\x12\x18\n\x07threads\x18\x10 \x01(\rR\x07threads\x12'\n\x0finstruction_set\x18\x11 \x01(\tR\x0einstruct"
+    b'ionSet\x122\n\x08collapse\x18\x12 \x01(\x0b2\x16.powergrid.v1.EstimateR\x08collapse\x121\n\x08outcomes\x18\x13'
+    b' \x03(\x0b2\x15.powergrid.v1.OutcomeR\x08outcomes\x124\n\tresponses\x18\x14 \x03(\x0b2\x16.powergrid.v1.'
+    b'ResponseR\tresponses"Q\n\tStudyInfo\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n\x05bytes\x18\x02 \x01(\rR\x05byt'
+    b'es\x12\x1a\n\x08modified\x18\x03 \x01(\x01R\x08modified">\n\tStudyList\x121\n\x07studies\x18\x01 \x03(\x0b2\x17.powergrid'
+    b'.v1.StudyInfoR\x07studies"\x9e\x02\n\nFitRequest\x12\x10\n\x03csv\x18\x01 \x01(\tR\x03csv\x12)\n\x05model\x18\x02 \x01(\x0e2\x13'
+    b'.powergrid.v1.ModelR\x05model\x12\x16\n\x06column\x18\x03 \x01(\tR\x06column\x12\x12\n\x04time\x18\x04 \x01(\tR\x04time\x12"'
+    b'\n\x0cdistribution\x18\x05 \x01(\tR\x0cdistribution\x12\x19\n\x08no_cycle\x18\x06 \x01(\x08R\x07noCycle\x12\x12\n\x04unit\x18\x07 '
+    b'\x01(\tR\x04unit\x12 \n\x0bmaintenance\x18\x08 \x01(\tR\x0bmaintenance\x12\x1c\n\tcovariate\x18\t \x01(\tR\tcovariat'
+    b'e\x12\x14\n\x05limit\x18\n \x01(\x01R\x05limit"K\n\tParameter\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n\x05value\x18\x02 \x01(\x01R'
+    b'\x05value\x12\x14\n\x05error\x18\x03 \x01(\x01R\x05error"M\n\tCandidate\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n\x03aic\x18\x02 \x01'
+    b'(\x01R\x03aic\x12\x1a\n\x08distance\x18\x03 \x01(\x01R\x08distance"p\n\x08WornUnit\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04r'
+    b'ate\x18\x02 \x01(\x01R\x04rate\x12\x14\n\x05error\x18\x03 \x01(\x01R\x05error\x12\x12\n\x04last\x18\x04 \x01(\x01R\x04last\x12\x12\n\x04life\x18\x05 \x03(\x01R'
+    b'\x04life"\x8c\x04\n\tFitResult\x12\x18\n\x07columns\x18\x01 \x03(\tR\x07columns\x12\x16\n\x06labels\x18\x02 \x03(\tR\x06labels\x12\x12\n'
+    b'\x04time\x18\x03 \x01(\tR\x04time\x12\x16\n\x06column\x18\x04 \x01(\tR\x06column\x12\x14\n\x05count\x18\x05 \x01(\rR\x05count\x12\x1c\n\teffec'
+    b'tive\x18\x06 \x01(\x01R\teffective\x12,\n\x06driver\x18\x07 \x01(\x0b2\x14.powergrid.v1.DriverR\x06driver\x12\x1a\n\x08c'
+    b'overage\x18\x08 \x01(\x01R\x08coverage\x127\n\ncandidates\x18\t \x03(\x0b2\x17.powergrid.v1.CandidateR\nca'
+    b'ndidates\x12\x10\n\x03low\x18\n \x01(\x01R\x03low\x12\x12\n\x04high\x18\x0b \x01(\x01R\x04high\x12\x12\n\x04seen\x18\x0c \x03(\x01R\x04seen\x12\x1a\n\x08ex'
+    b'pected\x18\r \x03(\x01R\x08expected\x12-\n\x04wear\x18\x0e \x01(\x0b2\x19.powergrid.v1.ReliabilityR\x04wear\x12,\n'
+    b'\x05units\x18\x0f \x03(\x0b2\x16.powergrid.v1.WornUnitR\x05units\x127\n\nparameters\x18\x10 \x03(\x0b2\x17.powerg'
+    b"rid.v1.ParameterR\nparameters*'\n\nBranchKind\x12\x08\n\x04LINE\x10\x00\x12\x0f\n\x0bTRANSFORMER\x10\x01*,\n"
+    b'\x0bWearProcess\x12\n\n\x06WIENER\x10\x00\x12\x11\n\rGAMMA_PROCESS\x10\x01*&\n\x04Side\x12\x08\n\x04BOTH\x10\x00\x12\t\n\x05ABOVE\x10\x01'
+    b'\x12\t\n\x05BELOW\x10\x02*\x82\x01\n\x06Family\x12\n\n\x06NORMAL\x10\x00\x12\r\n\tLOGNORMAL\x10\x01\x12\x0b\n\x07WEIBULL\x10\x02\x12\t\n\x05GAMMA\x10'
+    b'\x03\x12\n\n\x06GUMBEL\x10\x04\x12\x11\n\rEXTREME_VALUE\x10\x05\x12\n\n\x06PARETO\x10\x06\x12\x0b\n\x07STUDENT\x10\x07\x12\r\n\tEMPIRICAL\x10\x08'
+    b'*\xee\x01\n\x08Quantity\x12\x12\n\x0eBRANCH_LOADING\x10\x00\x12\x16\n\x12BRANCH_TEMPERATURE\x10\x01\x12\x0e\n\nBRANCH_OUT\x10'
+    b'\x02\x12\x11\n\rGENERATOR_OUT\x10\x03\x12\x12\n\x0eGENERATORS_OUT\x10\x04\x12\x10\n\x0cBRANCHES_OUT\x10\x05\x12\x0f\n\x0bUNSERVED_M'
+    b'W\x10\x06\x12\x10\n\x0cDRIVER_VALUE\x10\x07\x12\x12\n\x0eGENERATOR_WEAR\x10\x08\x12\x0f\n\x0bBRANCH_WEAR\x10\t\x12\x0f\n\x0bBUS_VOLTAG'
+    b'E\x10\n\x12\x14\n\x10VOLTAGE_COLLAPSE\x10\x0b*4\n\nComparison\x12\x0c\n\x08AT_LEAST\x10\x00\x12\x0b\n\x07AT_MOST\x10\x01\x12\x0b\n\x07BE'
+    b'TWEEN\x10\x02*3\n\x04When\x12\x0c\n\x08ANY_STEP\x10\x00\x12\x0e\n\nEVERY_STEP\x10\x01\x12\r\n\tLAST_STEP\x10\x02*,\n\x07Summary\x12'
+    b'\x08\n\x04MEAN\x10\x00\x12\n\n\x06LOWEST\x10\x01\x12\x0b\n\x07HIGHEST\x10\x02*)\n\x05Model\x12\x10\n\x0cDRIVER_MODEL\x10\x00\x12\x0e\n\nWEAR_MO'
+    b'DEL\x10\x01b\x06proto3'
 )
 DESCRIPTOR = descriptor_pool.Default().FindFileByName('study.proto')
 
 LINE, TRANSFORMER = 0, 1
+WIENER, GAMMA_PROCESS = 0, 1
 BOTH, ABOVE, BELOW = 0, 1, 2
+NORMAL, LOGNORMAL, WEIBULL, GAMMA, GUMBEL, EXTREME_VALUE, PARETO, STUDENT, EMPIRICAL = 0, 1, 2, 3, 4, 5, 6, 7, 8
 BRANCH_LOADING, BRANCH_TEMPERATURE, BRANCH_OUT, GENERATOR_OUT, GENERATORS_OUT, BRANCHES_OUT, UNSERVED_MW, DRIVER_VALUE, GENERATOR_WEAR, BRANCH_WEAR, BUS_VOLTAGE, VOLTAGE_COLLAPSE = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
-AT_LEAST, AT_MOST = 0, 1
+AT_LEAST, AT_MOST, BETWEEN = 0, 1, 2
 ANY_STEP, EVERY_STEP, LAST_STEP = 0, 1, 2
+MEAN, LOWEST, HIGHEST = 0, 1, 2
+DRIVER_MODEL, WEAR_MODEL = 0, 1
 Study = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Study'])
 Bus = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Bus'])
 Branch = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Branch'])
@@ -92,6 +127,7 @@ Load = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Load'])
 Reliability = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Reliability'])
 Thermal = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Thermal'])
 Effect = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Effect'])
+Distribution = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Distribution'])
 Driver = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Driver'])
 Correlation = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Correlation'])
 Condition = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Condition'])
@@ -101,6 +137,13 @@ BranchResult = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name[
 GeneratorResult = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['GeneratorResult'])
 BusResult = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['BusResult'])
 DriverResult = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['DriverResult'])
+Outcome = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Outcome'])
+Response = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Response'])
 Result = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Result'])
 StudyInfo = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['StudyInfo'])
 StudyList = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['StudyList'])
+FitRequest = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['FitRequest'])
+Parameter = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Parameter'])
+Candidate = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['Candidate'])
+WornUnit = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['WornUnit'])
+FitResult = message_factory.GetMessageClass(DESCRIPTOR.message_types_by_name['FitResult'])

@@ -3,7 +3,7 @@ project(pg-math VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 option(PGM_BUILD_TESTS "Build the pg-math tests" ${PROJECT_IS_TOP_LEVEL})
 option(PGM_BUILD_BENCH "Build the pg-math benchmark" ${PROJECT_IS_TOP_LEVEL})
-option(PGM_USE_ASM "Use the assembly matrix-multiply kernels" ON)
+option(PGM_USE_ASM "Use the assembly kernels" ON)
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
   message(FATAL_ERROR "pg-math needs clang/clang++ or gcc/g++. On Windows configure with "
@@ -40,7 +40,10 @@ function(pgm_add_library name avx512_source)
   target_compile_options(${name} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wall -Wextra -ffp-contract=off -fno-math-errno>
                                          $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -Wno-unused-function>)
   if(PGM_USE_ASM)
-    target_sources(${name} PRIVATE src/gemm_x86.S)
+    target_sources(${name} PRIVATE src/gemm_x86.S src/lanes_x86.S)
+    # CMake does not see what assembly files include.
+    set_source_files_properties(src/gemm_x86.S PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gemm_tile.inc)
+    set_source_files_properties(src/lanes_x86.S PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/lanes.inc)
     target_compile_definitions(${name} PRIVATE PGM_USE_ASM)
   endif()
   if(UNIX)
@@ -60,6 +63,12 @@ if(PGM_BUILD_TESTS)
   target_include_directories(pgm_test PRIVATE src)
   target_compile_features(pgm_test PRIVATE cxx_std_17)
   add_test(NAME pgmath COMMAND pgm_test)
+
+  # The AVX-512 assembly in an interpreter, against the AVX2 form.
+  find_package(Python3 3.13 COMPONENTS Interpreter QUIET)
+  if(PGM_USE_ASM AND Python3_Interpreter_FOUND AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    add_test(NAME pgmath_avx512_assembly COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_avx512_asm.py)
+  endif()
 
   # The AVX-512 source with its intrinsics replaced by plain C, so its logic is tested on any CPU.
   pgm_add_library(pg_math_emulated tests/isa_avx512_emulated.cpp)

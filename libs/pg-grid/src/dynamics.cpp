@@ -15,45 +15,35 @@ template <class F> int guard(F f) { try { return f(); } catch (const std::bad_al
 
 struct Swing {
   const pgg_machines *s;
-  const double *g, *b;
-  const double *scale = nullptr;  // time runs `scale` times faster per lane
-  Vec pm, sn, cs;
-  explicit Swing(const pgg_machines *m) : s(m), g(nullptr), b(nullptr), pm(m->n) {
+  Vec pm, g, b, inverse, step, work;  // g, b: admittances times both internal voltages
+  pgm_swing model;
+  explicit Swing(const pgg_machines *m) : s(m), pm(m->n), g(m->n * m->n), b(g), inverse(m->n) {
     for (size_t i = 0; i < m->n; ++i) {  // mechanical power balances the state before the fault
       pm[i] = 0;
+      inverse[i] = 1 / m->m[i];
       for (size_t j = 0; j < m->n; ++j) {
         const double d = m->delta[i] - m->delta[j];
         pm[i] += m->e[i] * m->e[j] * (m->pre_g[i * m->n + j] * std::cos(d) + m->pre_b[i * m->n + j] * std::sin(d));
       }
     }
+    model = {m->n, g.data(), b.data(), pm.data(), m->d, inverse.data(), nullptr};
   }
+  Swing(const Swing &) = delete;
   static int rate(void *ctx, size_t lanes, const double *, const double *y, double *dy) {
     Swing &w = *(Swing *)ctx;
-    const pgg_machines &s = *w.s;
-    const size_t n = s.n;
-    w.sn.resize(n * lanes);
-    w.cs.resize(n * lanes);
-    pgm_dsincos(n * lanes, y, w.sn.data(), w.cs.data());
-    for (size_t i = 0; i < n; ++i) {
-      double *a = dy + (n + i) * lanes;
-      const double *speed = y + (n + i) * lanes, *si = &w.sn[i * lanes], *ci = &w.cs[i * lanes];
-      for (size_t l = 0; l < lanes; ++l) a[l] = w.pm[i] - s.d[i] * speed[l];
-      for (size_t j = 0; j < n; ++j) {
-        const double eg = s.e[i] * s.e[j] * w.g[i * n + j], eb = s.e[i] * s.e[j] * w.b[i * n + j];
-        const double *sj = &w.sn[j * lanes], *cj = &w.cs[j * lanes];
-        for (size_t l = 0; l < lanes; ++l) a[l] -= eg * (ci[l] * cj[l] + si[l] * sj[l]) + eb * (si[l] * cj[l] - ci[l] * sj[l]);
-      }
-      for (size_t l = 0; l < lanes; ++l) {
-        const double k = w.scale ? w.scale[l] : 1;
-        dy[i * lanes + l] = k * speed[l];
-        a[l] *= k / s.m[i];
-      }
-    }
+    pgm_dswing_rate(&w.model, lanes, y, dy, w.work.data());
     return 0;
   }
-  int advance(size_t lanes, double time, Vec &y) {
-    return pgm_dopri5(rate, this, 2 * s->n, lanes, 0, time, std::min(time, 1e-3), 1e-8, 1e-8, 200000, y.data(), nullptr);
+  // From now on the machines see this network, and time runs `scale` times faster per lane.
+  void enter(size_t lanes, const double *network_g, const double *network_b, const double *scale) {
+    const size_t n = s->n;
+    for (size_t i = 0; i < n; ++i) for (size_t j = 0; j < n; ++j) g[i * n + j] = s->e[i] * s->e[j] * network_g[i * n + j], b[i * n + j] = s->e[i] * s->e[j] * network_b[i * n + j];
+    model.scale = scale;
+    step.assign(lanes, 1e-3);
+    work.resize(2 * n * lanes);
   }
+  // Every lane goes on with the step size it had reached.
+  int advance(size_t lanes, double time, Vec &y) { return pgm_dopri5_resume(rate, this, 2 * s->n, lanes, 0, time, step.data(), 1e-8, 1e-8, 200000, y.data(), nullptr); }
   Vec start(size_t lanes) const {
     Vec y(2 * s->n * lanes, 0);
     for (size_t i = 0; i < s->n; ++i) std::fill_n(&y[i * lanes], lanes, s->delta[i]);
@@ -172,10 +162,10 @@ int pgg_swing(const pgg_machines *s, size_t lanes, const double *clearing, doubl
     Swing w(s);
     Vec y = w.start(lanes);
     std::fill_n(spread, lanes, 0.0);
-    w.g = s->fault_g; w.b = s->fault_b; w.scale = clearing;
+    w.enter(lanes, s->fault_g, s->fault_b, clearing);
     if (int e = w.advance(lanes, 1, y)) return e < 0 ? PGG_ERR_CONVERGENCE : e;
     w.measure(lanes, y, spread);
-    w.g = s->post_g; w.b = s->post_b; w.scale = nullptr;
+    w.enter(lanes, s->post_g, s->post_b, nullptr);
     for (double t = 0; t < horizon; t += 0.05) {
       if (std::all_of(spread, spread + lanes, [](double v) { return v >= PI; })) break;
       if (w.advance(lanes, std::min(0.05, horizon - t), y)) return PGG_ERR_CONVERGENCE;
@@ -211,7 +201,7 @@ int pgg_energy_clearing(const pgg_machines *s, double t_max, double *seconds, do
   return guard([&]() -> int {
     if (invalid(s) || !(t_max > 0)) return PGG_ERR_ARG;
     Swing w(s);
-    w.g = s->fault_g; w.b = s->fault_b;
+    w.enter(1, s->fault_g, s->fault_b, nullptr);
     Vec y = w.start(1);
     const double dt = 0.002;
     const double begin = potential(w, y.data(), 1);

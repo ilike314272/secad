@@ -1,5 +1,5 @@
 // The study being edited: undo, selection, editing operations and diagram geometry. No DOM here.
-import { BranchKind, Comparison, Quantity, Side, When } from "./schema.js";
+import { BranchKind, Comparison, Family, Quantity, Side, When } from "./schema.js";
 import { create } from "./wire.js";
 
 export const KINDS = { bus: "buses", branch: "branches", generator: "generators", load: "loads", driver: "drivers" };
@@ -139,13 +139,49 @@ export const usesVoltage = (c) => Boolean(QUANTITIES[c.quantity].ac);
 export function describe(doc, c) {
   const q = QUANTITIES[c.quantity], item = c.element ? doc.find(q.kind, c.element) : null;
   const name = item ? item.name : c.element ? "a deleted element" : "";
-  const sign = c.comparison === Comparison.AT_LEAST ? "≥" : "≤";
   const unit = c.quantity === Quantity.DRIVER_VALUE ? item?.unit ?? "" : q.unit ?? "";
   if (q.happens) return `${c.comparison === Comparison.AT_LEAST ? "" : "no "}${q.label.toLowerCase()} ${WHEN[c.when]}`;
   if (q.flag) return `${name} is ${c.comparison === Comparison.AT_LEAST ? "out" : "in service"} ${WHEN[c.when]}`;
-  const value = +(c.threshold * (q.scale ?? 1)).toPrecision(6);
+  const number = (v) => String(+(v * (q.scale ?? 1)).toPrecision(6));
+  const value = c.comparison === Comparison.BETWEEN ? `between ${number(c.threshold)} and ${number(c.upper)}` : `${c.comparison === Comparison.AT_LEAST ? "≥" : "≤"} ${number(c.threshold)}`;
   const subject = c.quantity === Quantity.DRIVER_VALUE ? name : name ? `${q.label.toLowerCase()} of ${name}` : q.label.toLowerCase();
-  return `${subject} ${sign} ${value}${unit === "%" || !unit ? unit : " " + unit} ${WHEN[c.when]}`;
+  return `${subject} ${value}${unit === "%" || !unit ? unit : " " + unit} ${WHEN[c.when]}`;
+}
+
+/** The shapes a driver can have, and the names of their numbers: location, scale, shape. */
+export const FAMILIES = {
+  [Family.NORMAL]: { label: "Normal" },
+  [Family.LOGNORMAL]: { label: "Lognormal", fields: ["Lowest value", "Median above it", "Spread of the logarithm"], lower: true },
+  [Family.WEIBULL]: { label: "Weibull (wind speed)", fields: ["Lowest value", "Scale", "Shape"], lower: true },
+  [Family.GAMMA]: { label: "Gamma", fields: ["Lowest value", "Scale", "Shape"], lower: true },
+  [Family.GUMBEL]: { label: "Gumbel (yearly maxima)", fields: ["Most likely value", "Scale"] },
+  [Family.EXTREME_VALUE]: { label: "Extreme value", fields: ["Location", "Scale", "Tail (above 0 = heavy)"], signed: true },
+  [Family.PARETO]: { label: "Pareto tail", fields: ["Lowest value", "Scale", "Tail (above 0 = heavy)"], lower: true, signed: true },
+  [Family.STUDENT]: { label: "Student (heavy tails)", fields: ["Centre", "Scale", "Degrees of freedom"] },
+  [Family.EMPIRICAL]: { label: "From data" },
+};
+/** Median of a driver without its daily cycle. */
+export function typical(d) {
+  const { family, location: l, scale: s, shape: k, quantiles: q } = d.distribution, half = Math.log(2);
+  return d.mean + {
+    [Family.NORMAL]: () => 0, [Family.LOGNORMAL]: () => l + s, [Family.WEIBULL]: () => l + s * half ** (1 / k), [Family.GAMMA]: () => l + s * k * Math.max(0, 1 - 1 / (9 * k)) ** 3,
+    [Family.GUMBEL]: () => l - s * Math.log(half), [Family.EXTREME_VALUE]: () => k ? l + (s * (half ** -k - 1)) / k : l - s * Math.log(half),
+    [Family.PARETO]: () => k ? l + (s * (2 ** k - 1)) / k : l + s * half, [Family.STUDENT]: () => l, [Family.EMPIRICAL]: () => q[q.length >> 1] ?? 0,
+  }[family]();
+}
+/** Change the shape of a driver, starting from about the same centre and spread. */
+export function assume(d, family) {
+  const centre = typical(d), s = d.sigma || Math.abs(centre) / 4 || 1;
+  const low = FAMILIES[family].lower && centre <= 0 ? centre - 2 * s : 0, m = centre - low;  // the lowest value is 0 where that can be
+  const numbers = {
+    [Family.LOGNORMAL]: { location: low, scale: m, shape: Math.min(s / m, 1.5) }, [Family.WEIBULL]: { location: low, scale: m / Math.log(2) ** 0.5, shape: 2 },
+    [Family.GAMMA]: { location: low, scale: (s * s) / m, shape: (m / s) ** 2 }, [Family.GUMBEL]: { location: centre - 0.286 * s, scale: 0.78 * s },
+    [Family.EXTREME_VALUE]: { location: centre - 0.286 * s, scale: 0.78 * s, shape: 0.05 }, [Family.PARETO]: { location: low, scale: m / Math.log(2), shape: 0 },
+    [Family.STUDENT]: { location: centre, scale: 0.7 * s, shape: 4 },
+  }[family];
+  d.distribution = create("Distribution", { family, ...numbers });
+  d.mean = family === Family.NORMAL ? centre : 0;
+  d.sigma = s;
 }
 export const SIDES = { [Side.BELOW]: "below", [Side.ABOVE]: "above", [Side.BOTH]: "either side of" };
 

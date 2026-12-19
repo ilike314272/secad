@@ -1,0 +1,15 @@
+# pg-prob: probability models. A static library for pg-mc, and the same code as a shared one for Python.
+set(sources src/distributions.cpp src/processes.cpp)
+add_library(pg_prob STATIC ${sources})
+add_library(pg::prob ALIAS pg_prob)
+add_library(pg_prob_shared SHARED ${sources})
+target_compile_definitions(pg_prob_shared PRIVATE PGP_BUILD_SHARED)
+set_target_properties(pg_prob_shared PROPERTIES OUTPUT_NAME pg_prob ARCHIVE_OUTPUT_NAME pg_prob_shared PREFIX ""
+                      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+foreach(target pg_prob pg_prob_shared)
+  target_include_directories(${target} PUBLIC include)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=off)
+  set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(${target} PUBLIC pg::math)
+endforeach()

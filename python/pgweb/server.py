@@ -8,6 +8,7 @@ Calculations run in the compiled engine, which releases the GIL, so the server k
 
     GET    /                       the editor and its files
     POST   /api/run                Study  -> Result
+    POST   /api/fit                FitRequest -> FitResult
     GET    /api/studies            -> StudyList
     GET    /api/studies/<name>     -> Study
     PUT    /api/studies/<name>     Study ->
@@ -43,7 +44,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.protobuf.message import DecodeError  # noqa: E402
 
-from pgweb import engine, study_pb2 as pb  # noqa: E402
+from pgweb import engine, fitting, study_pb2 as pb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 log = logging.getLogger("pgweb")
@@ -203,6 +204,20 @@ class App:
                 return response(200, await loop.run_in_executor(self.compute, engine.run_bytes, body, self.threads, cancel), PROTOBUF, "Cache-Control: no-store\r\n")
             except engine.EngineError as e:
                 raise HttpError({engine.INVALID: 422, engine.CANCELLED: 503}.get(e.code, 500), str(e)) from None
+            finally:
+                self.runs -= 1
+        if path == "/api/fit":
+            if method != "POST":
+                raise HttpError(405, "Use POST")
+            if self.runs >= MAX_QUEUED_RUNS:
+                raise HttpError(503, "Too many calculations are waiting. Try again soon.")
+            self.runs += 1
+            try:
+                return response(200, await loop.run_in_executor(self.compute, fitting.run_bytes, body), PROTOBUF, "Cache-Control: no-store\r\n")
+            except DecodeError:
+                raise HttpError(400, "The body is not a fit request") from None
+            except ValueError as e:
+                raise HttpError(422, str(e)[:1].upper() + str(e)[1:]) from None
             finally:
                 self.runs -= 1
         if path == "/api/studies" and method in ("GET", "HEAD"):

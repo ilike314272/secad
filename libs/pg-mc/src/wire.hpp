@@ -110,19 +110,8 @@ struct Writer {
   }
   void one(uint32_t field, uint32_t v) { if (v) tag(field, 0), varint(v); }
   void one(uint32_t field, bool v) { if (v) tag(field, 0), varint(1); }
-  void one(uint32_t field, const std::string &v) {
-    if (v.empty()) return;
-    tag(field, 2);
-    varint(v.size());
-    out += v;
-  }
-  template <class T> void one(uint32_t field, const T &v) {
-    Writer inner;
-    v.write(inner);
-    tag(field, 2);
-    varint(inner.out.size());
-    out += inner.out;
-  }
+  void one(uint32_t field, const std::string &v) { if (!v.empty()) item(field, v); }
+  template <class T> void one(uint32_t field, const T &v) { one(field, bytes(v)); }  // an empty message is the same as none
   void many(uint32_t field, const std::vector<double> &v) {
     if (v.empty()) return;
     tag(field, 2);
@@ -130,8 +119,13 @@ struct Writer {
     out.append((const char *)v.data(), v.size() * 8);
   }
   template <class T> void many(uint32_t field, const std::vector<T> &v) {
-    for (const T &x : v) one(field, x);
+    for (const T &x : v) item(field, bytes(x));  // in a list, empty ones count
   }
+
+ private:
+  static const std::string &bytes(const std::string &v) { return v; }
+  template <class T> static std::string bytes(const T &v) { Writer inner; v.write(inner); return std::move(inner.out); }
+  void item(uint32_t field, const std::string &v) { tag(field, 2); varint(v.size()); out += v; }
 };
 
 }  // namespace pb

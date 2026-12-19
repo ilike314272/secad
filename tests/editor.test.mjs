@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { Doc, describe, emptyStudy, layout, pick } from "../apps/web/model.js";
+import { Doc, FAMILIES, assume, describe, emptyStudy, layout, pick, typical } from "../apps/web/model.js";
 import { BranchKind, Quantity } from "../apps/web/schema.js";
 import { create, decode, encode } from "../apps/web/wire.js";
 
@@ -16,6 +16,11 @@ test("a study survives encoding", () => {
   assert.throws(() => encode("Bus", create("Bus", { id: 1.5 })));
   const bytes = encode("Study", s);
   assert.throws(() => decode("Study", bytes.subarray(0, bytes.length - 1)));
+});
+
+test("lists of text survive encoding", () => {
+  const r = create("FitResult", { columns: ["wind", "", "Zürich °C"], units: [create("WornUnit"), create("WornUnit", { name: "T1", life: [1, Infinity] })], seen: [0.5, 0] });
+  assert.deepEqual(decode("FitResult", encode("FitResult", r)), r);
 });
 
 test("undo and redo return the exact study", () => {
@@ -70,6 +75,22 @@ test("conditions read as sentences", () => {
   const voltage = create("Condition", { quantity: Quantity.BUS_VOLTAGE, element: 5, comparison: 1, threshold: 0.9 });
   assert.equal(describe(new Doc(example()), voltage), "voltage of Bus 5 ≤ 0.9 pu at some point");
   assert.equal(describe(new Doc(example()), create("Condition", { quantity: Quantity.VOLTAGE_COLLAPSE, threshold: 1 })), "voltage collapse at some point");
+});
+
+test("a range reads as a sentence", () => {
+  const c = create("Condition", { quantity: Quantity.BRANCH_LOADING, element: 1, comparison: 2, threshold: 0.5, upper: 1 });
+  assert.equal(describe(new Doc(example()), c), "line loading of T1-4 between 50 and 100% at some point");
+});
+
+test("changing the distribution of a driver keeps its centre", () => {
+  for (const start of [8, -9]) for (const family of Object.keys(FAMILIES).map(Number).filter((f) => f !== 8)) {
+    const d = create("Driver", { mean: start, sigma: 3 });
+    assume(d, family);
+    assert.ok(Math.abs(typical(d) - start) < 0.6, `${FAMILIES[family].label}: ${typical(d)}`);
+    assert.ok(family === 0 || d.distribution.scale > 0);
+    assume(d, 0);
+    assert.ok(Math.abs(d.mean - start) < 0.6 && d.sigma === 3 && d.distribution.family === 0);
+  }
 });
 
 test("a new study is complete enough to run once it has a network", () => {

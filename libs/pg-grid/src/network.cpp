@@ -278,16 +278,21 @@ Vec transfers(const pgg_case *c, const Dc &dc, size_t count, const int32_t *k, V
   return z;
 }
 
-struct Ac {
-  AcSolver solver;
+AcSolver solver_of(const pgg_case *c) {
+  std::vector<BranchY> y;
+  for (size_t k = 0; k < c->branches; ++k) y.push_back(two_port(c->r[k], c->x[k], c->b[k], c->ratio[k], c->shift[k]));
+  Vec gs(c->buses), bs(c->buses);
+  for (size_t i = 0; i < c->buses; ++i) gs[i] = c->gs[i] / c->base_mva, bs[i] = c->bs[i] / c->base_mva;
+  return AcSolver(c->buses, {c->from, c->from + c->branches}, {c->to, c->to + c->branches}, std::move(y), std::move(gs), std::move(bs));
+}
+
+struct AcInput {  // per unit
   Vec p, q, qmin, qmax, set;
   std::vector<Bus> type;
-  explicit Ac(const pgg_case *c) : p(c->buses), q(c->buses), qmin(c->buses, 0), qmax(c->buses, 0), set(c->buses, 0), type(c->buses, Bus::PQ) {
+  explicit AcInput(const pgg_case *c) : p(c->buses), q(c->buses), qmin(c->buses, 0), qmax(c->buses, 0), set(c->buses, 0), type(c->buses, Bus::PQ) {
     const double base = c->base_mva;
-    std::vector<BranchY> y;
-    for (size_t k = 0; k < c->branches; ++k) y.push_back(two_port(c->r[k], c->x[k], c->b[k], c->ratio[k], c->shift[k]));
-    Vec gs(c->buses), bs(c->buses), size(c->buses, 0);
-    for (size_t i = 0; i < c->buses; ++i) gs[i] = c->gs[i] / base, bs[i] = c->bs[i] / base, p[i] = -c->pd[i] / base, q[i] = -c->qd[i] / base;
+    Vec size(c->buses, 0);
+    for (size_t i = 0; i < c->buses; ++i) p[i] = -c->pd[i] / base, q[i] = -c->qd[i] / base;
     for (size_t i = 0; i < c->gens; ++i) {
       if (!c->gen_on[i]) continue;
       const size_t b = (size_t)c->gen_bus[i];
@@ -307,18 +312,24 @@ struct Ac {
     }
     for (size_t i = 0; i < c->buses; ++i) if (ref[(size_t)island[i]] < 0) type[i] = Bus::DEAD;
     for (int r : ref) if (r >= 0) type[(size_t)r] = Bus::REF;
-    solver = AcSolver(c->buses, {c->from, c->from + c->branches}, {c->to, c->to + c->branches}, std::move(y), std::move(gs), std::move(bs));
-    solver.set_branches(c->branch_on);
   }
+  // Voltage setpoints replace the guess where a generator holds the voltage.
+  void guess(const std::vector<Bus> &t, double *vm) const {
+    for (size_t i = 0; i < t.size(); ++i) {
+      if (t[i] == Bus::PV || t[i] == Bus::REF) vm[i] = set[i];
+      else if (t[i] == Bus::PQ && !(vm[i] > 0.1)) vm[i] = 1;
+    }
+  }
+};
+struct Ac : AcInput {
+  AcSolver solver;
+  explicit Ac(const pgg_case *c) : AcInput(c), solver(solver_of(c)) { solver.set_branches(c->branch_on); }
   int run(bool limits, double tolerance, double scale, double *vm, double *va, double *bus_p, double *bus_q) {
     Vec ps(p), qs(q);
     for (double &v : ps) v *= scale;
     for (double &v : qs) v *= scale;
     std::vector<Bus> t(type);
-    for (size_t i = 0; i < t.size(); ++i) {
-      if (t[i] == Bus::PV || t[i] == Bus::REF) vm[i] = set[i];
-      else if (t[i] == Bus::PQ && !(vm[i] > 0.1)) vm[i] = 1;
-    }
+    guess(t, vm);
     return solver.solve(ps.data(), qs.data(), qmin.data(), qmax.data(), limits, tolerance, t.data(), vm, va, bus_p, bus_q);
   }
 };
@@ -440,6 +451,56 @@ int pgg_ac_flow(const pgg_case *c, int enforce_q, double tolerance, double *vm, 
       if (bus_q) bus_q[i] = makes ? bus_q[i] * c->base_mva : 0;
     }
     return steps;
+  });
+}
+
+int pgg_ac_flow_many(const pgg_case *c, size_t count, const double *pd, const double *qd, const double *pg, const uint8_t *gen_on, const uint8_t *branch_on,
+                     double tolerance, double *vm, double *va, int32_t *steps) {
+  return guard([&]() -> int {
+    check(c);
+    const size_t n = c->buses;
+    Ac ready(c);
+    {  // settle the pivot order on the given case, with everything in service and no limits
+      Vec v(n, 1), a(n, 0);
+      ready.solver.set_branches(nullptr);
+      ready.run(false, tolerance, 0, v.data(), a.data(), nullptr, nullptr);
+      ready.solver.freeze();
+    }
+    AcBatch batch(ready.solver);
+    constexpr size_t GROUP = 64;
+    int solved = 0;
+    for (size_t first = 0; first < count; first += GROUP) {
+      const size_t m = std::min(GROUP, count - first);
+      std::vector<AcInput> in;
+      std::vector<std::vector<int32_t>> open(m);
+      std::vector<AcJob> jobs;
+      Vec e(n * m), f(n * m);
+      for (size_t j = 0; j < m; ++j) {
+        const size_t s = first + j;
+        pgg_case one = *c;
+        if (pd) one.pd = pd + s * n;
+        if (qd) one.qd = qd + s * n;
+        if (pg) one.pg = pg + s * c->gens;
+        if (gen_on) one.gen_on = gen_on + s * c->gens;
+        if (branch_on) one.branch_on = branch_on + s * c->branches;
+        in.emplace_back(&one);
+        for (size_t k = 0; k < c->branches; ++k) if (!one.branch_on[k]) open[j].push_back((int32_t)k);
+        in[j].guess(in[j].type, vm + s * n);
+      }
+      for (size_t j = 0; j < m; ++j)
+        jobs.push_back({open[j].data(), open[j].size(), 1, in[j].p.data(), in[j].q.data(), in[j].qmin.data(), in[j].qmax.data(), in[j].type.data(),
+                        vm + (first + j) * n, va + (first + j) * n, &e[j * n], &f[j * n], 0});
+      batch.solve(m, jobs.data(), tolerance);
+      for (size_t j = 0; j < m; ++j) {
+        steps[first + j] = jobs[j].steps;
+        solved += jobs[j].steps >= 0;
+        for (size_t i = 0; i < n; ++i) {
+          if (jobs[j].steps < 0) vm[(first + j) * n + i] = va[(first + j) * n + i] = std::numeric_limits<double>::quiet_NaN();
+          else va[(first + j) * n + i] = std::atan2(f[j * n + i], e[j * n + i]);
+        }
+      }
+    }
+    return solved;
   });
 }
 

@@ -334,6 +334,72 @@ static Log run_all(size_t n) {
         pgm_sgemm(0, 0, m, m, n, 0.7f, af.data(), n, bff.data(), m, 0.5f, cf.data(), m);
         log.add("sgemm", cf);
     }
+    // Scenario kernels. A network of 3 buses with a full matrix, so that L and U are full too.
+    { Vec o = fill, m = y; k->dloading(n, 3, 0.2, x.data(), y.data(), w.data(), o.data()); log.add("dloading", o);
+      k->dshare(n, w.data(), x.data(), o.data()); log.add("dshare", o);
+      k->dmuladd(n, w.data(), y.data(), o.data(), m.data()); log.add("dmuladd", o); log.add("dmuladd total", m);
+      k->dmuladd(n, w.data(), y.data(), nullptr, m.data()); log.add("dmuladd sum only", m);
+      o = y; k->dmax_into(n, eta.data(), o.data()); log.add("dmax_into", o);
+      k->dmin_into(n, w.data(), o.data()); log.add("dmin_into", o);
+      for (int side = -1; side < 2; ++side) k->dhinge(n, 0.7, 0.4, side, eta.data(), o.data());
+      log.add("dhinge", o); }
+    { std::vector<uint8_t> out(g, 9); k->dbetween(n, x.data(), -1, 2, out.data()); log.add("dbetween", out);
+      Vec fail = x, fix = fill, u = w;
+      k->dmarkov_rates(n, 0.02, 1, fail.data(), fix.data()); log.add("dmarkov_rates", fail); log.add("dmarkov_rates fix", fix);
+      out.assign(g, 0);
+      for (size_t i = 0; i < n; i += 3) out[i] = 1;
+      k->dmarkov_flip(n, u.data(), w.data(), y.data(), 0, out.data()); log.add("dmarkov_flip", out);
+      const double a = 0.3, b = 0.6;
+      k->dmarkov_flip(n, u.data(), &a, &b, 1, out.data()); log.add("dmarkov_flip shared", out); }
+    if (n) {
+        const int32_t idx[] = {2, 0, 1};
+        const double val[] = {0.3, -1.1, 2.5}, yb[] = {1, -0.05, -0.9, 9.5, -1.1, 9.4, 1, -0.06};
+        const Vec rows = uniform(4 * n, 30, -1, 1);
+        Vec o = fill, e = fill;
+        std::copy_n(y.begin(), n, o.begin());
+        k->dsparse_row(n, 3, idx, val, rows.data(), n, o.data(), 0.4); log.add("dsparse_row", o);
+        k->dac_loading(n, yb, rows.data(), rows.data() + n, rows.data() + 2 * n, rows.data() + 3 * n, 100, w.data(), e.data()); log.add("dac_loading", e);
+        const Vec gg = uniform(9, 31), bb = uniform(9, 32, 1, 5), pw = uniform(3, 33), st = uniform(6 * n, 34, -3, 3);
+        const pgm_swing m = {3, gg.data(), bb.data(), pw.data(), pw.data(), pw.data(), n % 2 ? w.data() : nullptr};
+        Vec d(6 * n), work(6 * n);
+        k->dswing_rate(&m, n, st.data(), d.data(), work.data()); log.add("dswing_rate", d);
+        k->drk_accept(6, n, y.data(), st.data(), d.data()); log.add("drk_accept", d);
+    }
+    if (n < 4) {
+        const int64_t ptr[] = {0, 3, 6, 9}, special[] = {-1, 0, -1};
+        const int32_t col[] = {0, 1, 2, 0, 1, 2, 0, 1, 2}, order[] = {0, 1, 2, 3, 4, 5};
+        int64_t lp[7] = {0}, up[7] = {0};
+        std::vector<int32_t> li, ui, place;
+        for (int i = 0; i < 6; ++i) {
+            for (int j = i + 1; j < 6; ++j) li.push_back(64 * j);
+            for (int j = 0; j < i; ++j) ui.push_back(j);
+            lp[i + 1] = (int64_t)li.size();
+            up[i + 1] = (int64_t)ui.size();
+        }
+        for (int c : col) place.push_back(2 * c), place.push_back(2 * c + 1);
+        const double bv[] = {-9, 5, 4, 5, -12, 7, 4, 7, -11}, gv[] = {1, -.5, -.5, -.5, 1.2, -.7, -.5, -.7, 1.2};
+        Vec gl, bl, p = uniform(24, 50, -1, 1), q = uniform(24, 51, -1, 1), vm = uniform(24, 52, 0.9, 1.1), va = uniform(24, 53, -.2, .2);
+        for (int j = 3; j < 6; ++j) for (int l = 0; l < 8; ++l) gl.push_back(gv[j]), bl.push_back(bv[j] + 0.1 * l);
+        std::vector<uint64_t> angle(24, ~0ull), volt(24, ~0ull);
+        for (int l = 0; l < 8; ++l) angle[l] = volt[l] = 0;  // reference
+        for (int l = 0; l < 4; ++l) volt[8 + l] = 0;         // voltage held in half of the lanes
+        Vec am(24), vv(24), e(24), f(24), pc(24), qc(24), lx(8 * li.size()), xx(48, 0.0), wk(48), d(48, 0.0), worst(8);
+        std::memcpy(am.data(), angle.data(), 192);
+        std::memcpy(vv.data(), volt.data(), 192);
+        const pgm_ac8 s = {3, ptr, col, gv, bv, special, gl.data(), bl.data(), order, place.data(), order, lp, up, li.data(), ui.data(), 1e-5,
+                           am.data(), vv.data(), p.data(), q.data(), e.data(), f.data(), pc.data(), qc.data(), lx.data(), xx.data(), wk.data()};
+        uint32_t weak = 0;
+        k->dac_update8(3, d.data(), vm.data(), va.data(), e.data(), f.data(), 255);
+        for (size_t i = 0; i < n + 1; ++i) {
+            k->dac_mismatch8(&s, worst.data());
+            log.add("dac_mismatch8", worst);
+            k->dac_step8(&s, d.data(), &weak);
+            log.add("dac_step8", d);
+            k->dac_update8(3, d.data(), vm.data(), va.data(), e.data(), f.data(), 0xF7);
+            log.add("dac_update8", vm); log.add("dac_update8 angle", va);
+        }
+        log.add("dac_step8 state", std::vector<uint32_t>{weak}); log.add("dac_step8 x", xx); log.add("dac_step8 pc", pc);
+    }
     Bits count(3 * 5, 0), ge(5);
     for (uint32_t e = 0; e < 9; ++e) {
         Bits one(5);
@@ -395,6 +461,46 @@ static void test_linalg() {
         kt->stile(k, af.data(), bf.data(), f1.data(), ns + 3, &af32);
         kt->stile_c(k, af.data(), bf.data(), f2.data(), ns + 3, &af32);
         check(c1 == c2 && f1 == f2, "assembly tile equals compiled tile");
+        const int64_t count = k;  // the loops over lanes
+        Vec m = uniform(64 * (k + 4), 60, -1, 1), v = uniform(8 * k * k + 8, 61, -1, 1);
+        std::vector<int64_t> lp{0};
+        std::vector<int32_t> li, at;
+        for (int i = 0; i < k; ++i) {  // every column of L has a different length
+            at.push_back((i * 7) % (k + 4));
+            for (int j = i + 1; j < k; j += 1 + i % 3) li.push_back(64 * j);
+            lp.push_back((int64_t)li.size());
+        }
+        const pgm_l8 l = {lp.data(), li.data(), v.data()};
+        std::vector<int32_t> ui;
+        for (int i = 0; i + 1 < k; i += 2) ui.push_back(i);
+        Vec r1 = uniform(16, 62), r2 = r1, x1 = m, x2 = m;
+        kt->lu8_eliminate(ui.data(), (int64_t)ui.size(), x1.data(), v.data(), r1.data(), &l);
+        kt->lu8_eliminate_c(ui.data(), (int64_t)ui.size(), x2.data(), v.data(), r2.data(), &l);
+        check(x1 == x2 && r1 == r2, "assembly elimination equals compiled");
+        kt->lu8_back(count, &l, x1.data());
+        kt->lu8_back_c(count, &l, x2.data());
+        check(x1 == x2, "assembly back substitution equals compiled");
+        Vec y1 = uniform(40, 63), y2 = y1;
+        kt->sparse32(count, at.data(), v.data(), m.data(), 37, y1.data(), 0.7);
+        kt->sparse32_c(count, at.data(), v.data(), m.data(), 37, y2.data(), 0.7);
+        check(y1 == y2, "assembly sparse row equals compiled");
+        kt->swing8(count, v.data(), v.data() + 3, m.data(), m.data() + 9, 11 * 8, y1.data());
+        kt->swing8_c(count, v.data(), v.data() + 3, m.data(), m.data() + 9, 11 * 8, y2.data());
+        check(y1 == y2, "assembly swing sums equal compiled");
+        const double *ks[7];
+        for (int j = 0; j < 7; ++j) ks[j] = m.data() + 5 * j;
+        const pgm_rk8 a1 = {m.data(), m.data() + 8, y1.data()}, a2 = {m.data(), m.data() + 8, y2.data()};
+        for (int64_t stages = 1; stages <= 7; ++stages) {
+            kt->rk8(k ? 5 : 0, stages, b.data(), ks, 24, &a1);
+            kt->rk8_c(k ? 5 : 0, stages, b.data(), ks, 24, &a2);
+        }
+        check(y1 == y2, "assembly Runge-Kutta stage equals compiled");
+        uint64_t key[20];
+        for (int j = 0; j < 20; ++j) key[j] = (uint32_t)(j * 2654435761u + (uint32_t)k);
+        Bits b1(16 * (size_t)k + 1, 5), b2 = b1;
+        kt->philox(count, (1ull << 35) - 12, key, b1.data(), 7, 4000000000u);
+        kt->philox_c(count, (1ull << 35) - 12, key, b2.data(), 7, 4000000000u);
+        check(b1 == b2, "assembly random words equal compiled");
     }
     for (size_t n : {1, 2, 10, 64, 65, 200}) {
         const Vec a = uniform(n * n, 7, -1, 1), x = uniform(n * 3, 8, -1, 1);
@@ -559,6 +665,26 @@ static void test_steps() {
     check(a[0] == pair[0] && a[1] == pair[2], "a lane's result does not depend on its neighbours");
     check(pgm_dopri5(oscillator, &we, 2, 1, 0, 50, 0.1, 1e-9, 1e-9, 5, c.data(), reached.data()) == PGM_ERR_STEPS && reached[0] < 50, "step limit is reported");
 
+    // Going on from the step size that was reached costs fewer steps than starting again and is as exact.
+    const double wr[2] = {1, 7};
+    Vec h{0.01, 0.01}, go{1, 1, 0, 0};
+    for (int i = 0; i < 10; ++i) check(pgm_dopri5_resume(oscillator, (void *)wr, 2, 2, i * 0.5, i * 0.5 + 0.5, h.data(), 1e-9, 1e-9, 100, go.data(), reached.data()) == 0, "resumed steps");
+    below(std::max(std::fabs(go[0] - std::cos(5.0)), std::fabs(go[1] - std::cos(35.0))), 1e-6, "DOPRI5 in pieces");
+    check(h[0] > 0.02 && h[0] / h[1] > 4 && h[0] / h[1] < 12, "step sizes follow the speed, 1 to 7", h[0] / h[1], 7);
+    // Two machines against each other: kinetic plus potential energy is kept without damping and losses.
+    const double g0[4] = {0}, bm[4] = {0, 2, 2, 0}, pm[2] = {0.5, -0.5}, dm[2] = {0, 0}, im[2] = {0.2, 0.4};
+    const pgm_swing sw = {2, g0, bm, pm, dm, im, nullptr};
+    struct Job { const pgm_swing *m; Vec work; } job{&sw, Vec(4 * L)};
+    Vec ys(4 * L, 0.0), hs(L, 1e-2), e0(L);
+    const auto energy = [&](size_t l) { return ys[2 * L + l] * ys[2 * L + l] / (2 * im[0]) + ys[3 * L + l] * ys[3 * L + l] / (2 * im[1])
+                                             - 2 * std::cos(ys[l] - ys[L + l]) - pm[0] * ys[l] - pm[1] * ys[L + l]; };
+    for (size_t l = 0; l < L; ++l) ys[l] = 0.05 * (double)l, e0[l] = energy(l);
+    const auto swing = [](void *c, size_t lanes, const double *, const double *yy, double *d) { Job &j = *(Job *)c; pgm_dswing_rate(j.m, lanes, yy, d, j.work.data()); return 0; };
+    check(pgm_dopri5_resume(swing, &job, 4, L, 0, 20, hs.data(), 1e-9, 1e-9, 10000, ys.data(), reached.data()) == 0, "swing finishes");
+    e = 0;
+    for (size_t l = 0; l < L; ++l) e = std::max(e, std::fabs(energy(l) - e0[l]));
+    below(e, 1e-6, "swing keeps its energy");
+
     // RODAS3 on Robertson's problem as a DAE; reference values from the literature at t = 40.
     const double mass[3] = {1, 1, 0}, want[3] = {0.7158270688, 9.185534765e-6, 0.2841637457};
     Vec r{1, 0, 0};
@@ -665,6 +791,23 @@ static void test_rest() {
     check(pgm_dlogsumexp(0, lw, 1) == -INF && pgm_dlogsumexp(1, lw + 2, 1) == -INF, "logsumexp of nothing");
 }
 
+static void test_scenarios() {
+    const size_t n = 100000;
+    // A Markov chain in steady state: share of time out = failure / (failure + repair).
+    std::vector<uint8_t> out(n, 0);
+    Vec fail(n, std::log(0.02)), fix(n), u(n);
+    pgm_dmarkov_rates(n, 0.1, 6, fail.data(), fix.data());
+    below(std::fabs(fail[0] - 0.02 / 0.12 * -std::expm1(-0.72)), 1e-15, "probability of a failure within a step");
+    for (uint32_t s = 0; s < 60; ++s) { pgm_duniform(5, 0, n, s, 0, u.data()); pgm_dmarkov_flip(n, u.data(), fail.data(), fix.data(), 1, out.data()); }
+    double share = 0;
+    for (uint8_t o : out) share += o / (double)n;
+    below(std::fabs(share - 1.0 / 6), 5 * std::sqrt(5.0 / 36 / n), "steady share of time out");
+    const double x[4] = {1, 2, 3, NaN};
+    uint8_t yes[4];
+    pgm_dbetween(4, x, 2, 3, yes);
+    check(!yes[0] && yes[1] && yes[2] && !yes[3], "dbetween includes its ends and no NaN");
+}
+
 int main(int argc, char **argv) {
     report = argc > 1 && !std::strcmp(argv[1], "--report");
     std::vector<size_t> sizes;
@@ -693,6 +836,7 @@ int main(int argc, char **argv) {
         test_linalg();
         test_steps();
         test_rest();
+        test_scenarios();
         std::printf("%-7s %s\n", pgm_isa_name((pgm_isa)isa), failures == before ? "ok" : "FAILED");
         report = false;  // accuracy is identical on every path
     }

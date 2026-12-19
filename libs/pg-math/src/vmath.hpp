@@ -25,6 +25,7 @@ OP I kbits(D k) { return bits(k + setd(MAGIC_D)); }
 OP U kbits(S k) { return bits(k + sets(MAGIC_S)); }
 OP D pow2i(D k) { return from_bits(shl<52>(kbits(k) + set_I(1023))); }  // integer k in [-1022, 1023]
 OP S pow2i(S k) { return from_bits(shl<23>(kbits(k) + set_U(127))); }
+OP D vand(D x, D mask) { return from_bits(bits(x) & bits(mask)); }
 OP D vabs(D x) { return from_bits(bits(x) & set_I(0x7fffffffffffffffull)); }
 OP S vabs(S x) { return from_bits(bits(x) & set_U(0x7fffffffu)); }
 OP D neg(D x) { return from_bits(bits(x) ^ set_I(0x8000000000000000ull)); }

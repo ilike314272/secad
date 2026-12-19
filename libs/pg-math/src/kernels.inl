@@ -92,6 +92,10 @@ static void dgpd_ppf(size_t n, const double *u, double mu, double sigma, double 
     loop<8>(n, BODY { st(x + i, fma(setd(sigma), box_cox_tail(vlog1p(neg(ld(u + i, t))), xi), setd(mu)), t); });
 }
 
+#ifndef PGM_LANE
+#define PGM_LANE(name) name##_c
+#endif
+
 // --- random numbers: Philox4x32-10 (Salmon et al., 2011) --------------------
 // Scenario ids map to (counter block, word) so that no lane shuffling is needed. The value for a
 // scenario depends only on (seed, scenario, step, entity), never on n, the thread or the CPU.
@@ -101,21 +105,6 @@ static void dgpd_ppf(size_t n, const double *u, double mu, double sigma, double 
 #define PHILOX_W0 0x9E3779B9u
 #define PHILOX_W1 0xBB67AE85u
 
-OP void philox8(uint64_t seed, uint64_t block, uint32_t step, uint32_t entity, I &w0, I &w1) {
-    static const uint64_t lane[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-    const I idx = set_I(block) + load_I(lane), low = set_I(0xffffffffu);
-    I c0 = idx & low, c1 = shr<32>(idx), c2 = set_I(step), c3 = set_I(entity);
-    uint32_t k0 = (uint32_t)seed, k1 = (uint32_t)(seed >> 32);
-    for (int r = 0; r < 10; ++r, k0 += PHILOX_W0, k1 += PHILOX_W1) {
-        const I p0 = mul32(c0, set_I(PHILOX_M0)), p1 = mul32(c2, set_I(PHILOX_M1));
-        c0 = shr<32>(p1) ^ c1 ^ set_I(k0);  // bits above 32 are ignored by mul32 and removed below
-        c1 = p1 & low;
-        c2 = shr<32>(p0) ^ c3 ^ set_I(k1);
-        c3 = p0 & low;
-    }
-    w0 = c0 | shl<32>(c1);
-    w1 = c2 | shl<32>(c3);
-}
 OP void philox16(uint64_t seed, uint64_t block, uint32_t step, uint32_t entity, U c[4]) {
     static const uint32_t lane[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     c[0] = set_U((uint32_t)block) + load_U(lane);  // block is a multiple of 16: no carry
@@ -150,14 +139,6 @@ OP void box_muller(S &u, S &v) {
     u = r * c;
     v = r * s;
 }
-template <bool NORMAL> OP void draw_chunk(uint64_t seed, uint64_t chunk, uint32_t step, uint32_t entity, double *out) {
-    I w0, w1;
-    philox8(seed, chunk * 8, step, entity, w0, w1);
-    D u = to_unit(w0), v = to_unit(w1);
-    if (NORMAL) box_muller(u, v);
-    store(out, u);
-    store(out + 8, v);
-}
 template <bool NORMAL> OP void draw_chunk(uint64_t seed, uint64_t chunk, uint32_t step, uint32_t entity, float *out) {
     U w[4];
     philox16(seed, chunk * 16, step, entity, w);
@@ -189,8 +170,56 @@ OP void draw(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t en
         ++chunk;
     }
 }
-static void duniform(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, double *u) { draw<false, 16>(seed, first, n, step, entity, u); }
-static void dnormal(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, double *z) { draw<true, 16>(seed, first, n, step, entity, z); }
+static PGM_SYSV void philox_c(int64_t chunks, uint64_t block, const uint64_t key[20], uint64_t *out, uint64_t step, uint64_t entity) {
+    static const uint64_t lane[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    const I low = set_I(0xffffffffu);
+    for (int64_t k = 0; k < chunks; ++k, out += 16, block += 8) {
+        const I idx = set_I(block) + load_I(lane);
+        I c0 = idx, c1 = shr<32>(idx), c2 = set_I(step), c3 = set_I(entity);
+        for (int r = 0; r < 10; ++r) {  // mul32 reads only the low halves, so the high ones may hold leftovers
+            const I p0 = mul32(c0, set_I(PHILOX_M0)), p1 = mul32(c2, set_I(PHILOX_M1));
+            c0 = shr<32>(p1) ^ c1 ^ set_I(key[2 * r]);
+            c1 = p1;
+            c2 = shr<32>(p0) ^ c3 ^ set_I(key[2 * r + 1]);
+            c3 = p0;
+        }
+        store(out, (c0 & low) | shl<32>(c1));
+        store(out + 8, (c2 & low) | shl<32>(c3));
+    }
+}
+template <bool NORMAL> static void draw_double(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, double *out) {
+    uint64_t key[20], word[128];
+    uint32_t k0 = (uint32_t)seed, k1 = (uint32_t)(seed >> 32);
+    for (int r = 0; r < 10; ++r, k0 += PHILOX_W0, k1 += PHILOX_W1) { key[2 * r] = k0; key[2 * r + 1] = k1; }
+    uint64_t chunk = first / 16;
+    size_t skip = (size_t)(first % 16);
+    while (n) {
+        const size_t need = (skip + n + 15) / 16, chunks = need < 8 ? need : 8;
+        PGM_LANE(philox)((int64_t)chunks, chunk * 8, key, word, step, entity);
+        for (size_t c = 0; c < chunks; ++c) {
+            D u = to_unit(load_I(word + 16 * c)), v = to_unit(load_I(word + 16 * c + 8));
+            if (NORMAL) box_muller(u, v);
+            if (skip == 0 && n >= 16) {
+                store(out, u);
+                store(out + 8, v);
+                out += 16;
+                n -= 16;
+            } else {  // ragged start or end
+                double tmp[16];
+                store(tmp, u);
+                store(tmp + 8, v);
+                const size_t m = 16 - skip < n ? 16 - skip : n;
+                for (size_t j = 0; j < m; ++j) out[j] = tmp[skip + j];
+                out += m;
+                n -= m;
+                skip = 0;
+            }
+        }
+        chunk += chunks;
+    }
+}
+static void duniform(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, double *u) { draw_double<false>(seed, first, n, step, entity, u); }
+static void dnormal(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, double *z) { draw_double<true>(seed, first, n, step, entity, z); }
 static void suniform(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, float *u) { draw<false, 64>(seed, first, n, step, entity, u); }
 static void snormal(uint64_t seed, uint64_t first, size_t n, uint32_t step, uint32_t entity, float *z) { draw<true, 64>(seed, first, n, step, entity, z); }
 
@@ -388,16 +417,6 @@ static void drelax_step(size_t n, double decay, const double *target, double *y)
 static void srelax_step(size_t n, float decay, const float *target, float *y) {
     loop<16>(n, BODY { const S g = ld(target + i, t); st(y + i, fma(ld(y + i, t) - g, sets(decay), g), t); });
 }
-static void drk_combine(size_t nvar, size_t lanes, size_t m, const double *coef, const double *const *k,
-                        const double *h, const double *y0, double *y) {
-    for (size_t v = 0; v < nvar; ++v)
-        loop<8>(lanes, BODY {
-            const size_t o = v * lanes + i;
-            D s = setd(0);
-            for (size_t j = 0; j < m; ++j) s = fma(setd(coef[j]), ld(k[j] + o, t), s);
-            st(y + o, fma(ld(h + i, t), s, ld(y0 + o, t)), t);
-        });
-}
 static void drk_error(size_t nvar, size_t lanes, size_t m, const double *coef, const double *const *k, const double *h,
                       const double *y0, const double *y1, double rtol, double atol, double *err) {
     loop<8>(lanes, BODY {
@@ -557,6 +576,7 @@ static void dkalman_step(size_t n, const double *z, const double *q, const doubl
         }
     });
 }
+#include "lanes.inl"
 #undef BODY
 #undef ADD
 }  // namespace PGM_ISA
@@ -572,4 +592,11 @@ extern "C" const pgm_table PGM_TABLE = {
     PGM_ISA::dgemm_tile_c, PGM_ISA::sgemm_tile_c,
 #endif
     PGM_ISA::dgemm_tile_c, PGM_ISA::sgemm_tile_c,
+#ifdef PGM_DTILE
+#define L(name, params) PGM_LANE(name), PGM_ISA::name##_c,
+#else
+#define L(name, params) PGM_ISA::name##_c, PGM_ISA::name##_c,
+#endif
+    PGM_LANES(L)
+#undef L
 };

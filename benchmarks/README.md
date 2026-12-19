@@ -4,7 +4,7 @@
 python benchmarks/run.py --save build/bench.json
 ```
 
-Name parts to run fewer: `math`, `network`, `engine`, `server`, `database`. Close other programs first.
+Name parts to run fewer: `math`, `network`, `probability`, `engine`, `server`, `database`. Close other programs first.
 
 ## Desktop results, 2026-12-19
 
@@ -14,33 +14,60 @@ i7-12700F, 16 GB, Windows 11, Clang, AVX2, Python 3.14. Math kernels are in [pg-
 
 | Network | 1 thread | 4 | 8 | 20 | Gain at 20 | 20, with voltages |
 | --- | --- | --- | --- | --- | --- | --- |
-| 9 buses | 4.0 | 14.9 | 22.9 | 42.6 | 10.7x | 2.5 |
-| 100 buses | 0.33 | 1.18 | 2.02 | 3.08 | 9.3x | 0.105 |
-| 400 buses | 0.065 | 0.24 | 0.40 | 0.61 | 9.4x | 0.012 |
+| 9 buses | 5.6 | 20.5 | 33.1 | 60.6 | 10.8x | 9.3 |
+| 100 buses | 0.89 | 2.99 | 5.23 | 7.60 | 8.5x | 0.53 |
+| 400 buses | 0.148 | 0.54 | 0.82 | 1.35 | 9.1x | 0.058 |
 
-With blocks of 512 scenarios, the two larger networks stopped at about 3.3x: each thread's arrays overflowed its L2 cache. Measure block sizes again on EPYC, where the caches differ.
+Block size matters when all cores are busy, because hyperthreads share a cache. On a grid of 196 buses, 20 threads took 41 ms with 32 scenarios per block and 176 ms with 128. The sizes in `engine.cpp` were chosen on this PC; measure them again on EPYC.
+
+**Against the engine before batched AC flow and the lane kernels** (commit `0bc74cd`), same studies and same results:
+
+| Study | 1 thread | 20 threads |
+| --- | --- | --- |
+| 9 buses, DC | 1.4x | 1.2x |
+| 9 buses, AC | 4.5x | 3.4x |
+| 39 buses, DC | 3.3x | 1.8x |
+| 39 buses, AC | 7.7x | 6.4x |
+| 118 buses, DC | 2.8x | 3.4x |
+| 118 buses, AC | 7.1x | 20x |
+| 400 buses, DC | 2.1x | 2.0x |
+| 2,000 buses, DC | 1.9x | 2.3x |
+| 2,000 buses, AC | 7.4x | 7.0x |
+
+The new engine also collects ranges and responses in this time. The only results that changed are overload probabilities of branches at exactly 100%, which rounding used to decide. On nine buses, one fell from 12.7% to 0.
+
+**Probability models**, one thread:
+
+| Task | Time |
+| --- | --- |
+| Fit a normal driver to 5 years of hourly data | 36 ms |
+| The same, choosing the best distribution | 419 ms |
+| Wear of 200 units, 500 readings each, by unit | 137 ms |
+| First-passage probability at 10,000 times, uncertain drift | 32 ms |
+| Rare failure by FORM | 0.40 ms |
+| The same by subset simulation | 1.6 ms |
 
 **Network analysis**, one thread:
 
 | Task | 118 buses | 2,000 | 25,000 |
 | --- | --- | --- | --- |
-| AC power flow, flat start | 0.54 ms | 15 ms | 169 ms |
-| DC power flow | 0.11 ms | 2.4 ms | 27 ms |
-| Every single outage, DC | 0.23 ms | 31 ms | not measured |
-| Cheapest dispatch within line limits | 1.4 ms | 76 ms | not measured |
+| AC power flow, flat start | 0.53 ms | 14 ms | 169 ms |
+| DC power flow | 0.10 ms | 2.3 ms | 27 ms |
+| Every single outage, DC | 0.22 ms | 29 ms | not measured |
+| Cheapest dispatch within line limits | 1.4 ms | 74 ms | not measured |
 
-Times include the Python call. A critical clearing time on nine buses takes 8 ms by simulation and 0.2 ms from the energy function.
+Times include the Python call. A critical clearing time on nine buses takes 5 ms by simulation and 0.13 ms from the energy function.
 
 **Server**, 32 connections from 4 client processes on the same PC:
 
 | Workers | Request | Requests per second | Median | 99% under |
 | --- | --- | --- | --- | --- |
-| 1 | icon.svg | 59,000 | 0.52 ms | 0.84 ms |
-| 1 | main.js, gzip | 49,000 | 0.63 ms | 0.97 ms |
-| 4 | icon.svg | 242,000 | 0.11 ms | 0.37 ms |
-| 4 | main.js, gzip | 204,000 | 0.12 ms | 0.44 ms |
+| 1 | icon.svg | 57,000 | 0.53 ms | 0.88 ms |
+| 1 | main.js, gzip | 46,000 | 0.67 ms | 1.06 ms |
+| 4 | icon.svg | 215,000 | 0.13 ms | 0.39 ms |
+| 4 | main.js, gzip | 229,000 | 0.11 ms | 0.41 ms |
 
-A 512-scenario, one-step study takes 0.6 ms from request to answer.
+A 512-scenario, one-step study takes 0.7 ms from request to answer.
 
 **Database:** 10.8 million indexed unit-days and 473,000 state-days, 1.2 GB. A full build takes about 10 minutes, measured while tests were also running.
 

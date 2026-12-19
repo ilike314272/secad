@@ -134,12 +134,20 @@ void pgm_drk_combine(size_t nvar, size_t lanes, size_t m, const double *coef, co
 void pgm_drk_error(size_t nvar, size_t lanes, size_t m, const double *coef, const double *const *k, const double *h,
                    const double *y0, const double *y1, double rtol, double atol, double *err);
 
+/* Copy the lanes with err <= 1. */
+void pgm_drk_accept(size_t nvar, size_t lanes, const double *err, const double *from, double *to);
+
 /* dy/dt = f(t, y) for all lanes at once; t has one entry per lane. Return nonzero to stop. */
 typedef int (*pgm_ode_batch)(void *ctx, size_t lanes, const double *t, const double *y, double *dydt);
 /* Dormand-Prince 5(4) from t0 to t1 > t0 with separate step control and error test in every lane.
  * reached may be NULL; otherwise it receives the time each lane got to. */
 int pgm_dopri5(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0, double t1, double h0, double rtol,
                double atol, size_t max_steps, double *y, double *reached);
+
+/* The same, but keeps each lane's step size: h holds the first steps and receives the next ones. Use it to go on
+ * from t1 without starting small again. */
+int pgm_dopri5_resume(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0, double t1, double *h, double rtol,
+                      double atol, size_t max_steps, double *y, double *reached);
 
 /* M dy/dt = f(t, y) for one stiff system or index-1 DAE. */
 typedef int (*pgm_ode)(void *ctx, double t, const double *y, double *f);
@@ -149,6 +157,55 @@ typedef int (*pgm_jac)(void *ctx, double t, const double *y, double *dfdy); /* r
  * equations at t0. steps may be NULL. */
 int pgm_rodas3(pgm_ode f, pgm_jac jac, void *ctx, size_t n, const double *mass, double t0, double t1, double h0,
                double rtol, double atol, size_t max_steps, double *y, size_t *steps);
+
+/* Rotor swings of n machines: angle' = scale w, w' = scale (power - damping w - electric power) inverse_mass, where the
+ * electric power of i is the sum over j of g_ij cos(a_i - a_j) + b_ij sin(a_i - a_j). y holds n angles, then n speeds,
+ * per lane; scale has one entry per lane or is NULL (1). work: 2 n lanes. */
+typedef struct { size_t n; const double *g, *b, *power, *damping, *inverse_mass, *scale; } pgm_swing;
+void pgm_dswing_rate(const pgm_swing *m, size_t lanes, const double *y, double *dy, double *work);
+
+/* --- scenarios side by side ---------------------------------------------------------
+ * The inner loops of pg-grid and pg-mc, over rows of scenarios. */
+/* y = (y - sum over q of val[q] * w[idx[q] * stride + lane]) * scale: one row of a triangular solve. */
+void pgm_dsparse_row(size_t lanes, size_t count, const int32_t *idx, const double *val, const double *w, size_t stride, double *y, double scale);
+/* Newton steps of AC power flow for eight scenarios that share a pattern and pivot order. Arrays of scenarios are
+ * [item * 8 + lane]. Everything is per unit. */
+typedef struct {
+    size_t n;                            /* buses */
+    const int64_t *ptr;                  /* admittance matrix: rows, columns, and values shared by the lanes */
+    const int32_t *col;
+    const double *g, *b;
+    const int64_t *special;              /* per row: -1, or where its own values start in gl and bl, in entries */
+    const double *gl, *bl;
+    const int32_t *order, *place, *out;  /* row eliminated at step k; step of each entry's two columns; column solved at step k */
+    const int64_t *lp, *up;              /* columns of L, rows of U */
+    const int32_t *li, *ui;              /* li: step * 64, the byte offset in x; ui: step */
+    double weakest;                      /* a pivot below this share of its column is reported as weak */
+    const double *angle, *volt;          /* masks, all ones where the angle or voltage is unknown */
+    const double *p, *q;                 /* wanted injections */
+    double *e, *f, *pc, *qc;             /* voltage and calculated injections */
+    double *lx, *x, *w;                  /* work: 8 per entry of L; 16 n zeros; 16 n */
+} pgm_ac8;
+void pgm_dac_mismatch8(const pgm_ac8 *s, double *worst);          /* sets pc and qc; worst[8], infinite if not finite */
+void pgm_dac_step8(const pgm_ac8 *s, double *d, uint32_t *weak);  /* d[2 n][8]: angle and relative voltage change per bus */
+void pgm_dac_update8(size_t n, const double *d, double *vm, double *va, double *e, double *f, uint32_t lanes);  /* bit set of the lanes that move */
+/* Larger apparent power of a branch's two ends over its limit, or 0 where the limit is 0. y: ffg ffb ftg ftb tfg tfb ttg ttb. */
+void pgm_dac_loading(size_t n, const double y[8], const double *ef, const double *ff, const double *et, const double *ft, double mva,
+                     const double *limit, double *part);
+/* |k (from - to - shift)| / limit, or 0 where the limit is 0 */
+void pgm_dloading(size_t n, double k, double shift, const double *from, const double *to, const double *limit, double *part);
+void pgm_dshare(size_t n, const double *want, const double *have, double *part);  /* min(1, want / have), or 0 where have <= 0 */
+void pgm_dmuladd(size_t n, const double *x, const double *y, double *product, double *total);  /* total += product = x y; product may be NULL */
+void pgm_dmax_into(size_t n, const double *x, double *y);  /* y = max(x, y) */
+void pgm_dmin_into(size_t n, const double *x, double *y);
+/* y += coefficient (x - reference); with side 1 or -1 only the part above or below the reference, as a positive distance */
+void pgm_dhinge(size_t n, double coefficient, double reference, int side, const double *x, double *y);
+void pgm_dbetween(size_t n, const double *x, double lo, double hi, uint8_t *yes);  /* lo <= x <= hi as 1 or 0 */
+/* Two-state Markov chain over one step. fail holds log failure rates per hour and receives P(out at the end | in at the
+ * start); fix receives the reverse. Exact for constant rates, several changes within the step included. */
+void pgm_dmarkov_rates(size_t n, double repair, double hours, double *fail, double *fix);
+/* out ^= u < (out ? fix : fail). With shared != 0, fail and fix point to one value for all. */
+void pgm_dmarkov_flip(size_t n, const double *u, const double *fail, const double *fix, int shared, uint8_t *out);
 
 /* --- bit sets: bit i is in word i / 64 ------------------------------------------- */
 void pgm_dlt_bits(size_t n, const double *x, const double *y, uint64_t *bits);  /* x[i] < y[i]; clears spare bits */

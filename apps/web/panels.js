@@ -1,6 +1,8 @@
 // The forms and results beside the diagram. User text always goes in through textContent or value.
-import { BranchKind, Comparison, Quantity, Side } from "./schema.js";
-import { KINDS, QUANTITIES, SIDES, WHEN, describe, usesVoltage } from "./model.js";
+import { BranchKind, Comparison, Family, Model, Quantity, Side, Summary, WearProcess, When } from "./schema.js";
+import { FAMILIES, KINDS, QUANTITIES, SIDES, WHEN, assume, describe, usesVoltage } from "./model.js";
+import { chart } from "./charts.js";
+import { fitDialog } from "./fit.js";
 import { create } from "./wire.js";
 
 /** h("div", {class: "x", onclick: f}, child, "text") */
@@ -18,12 +20,15 @@ export function h(tag, props = {}, ...children) {
 }
 
 export function probability(p) {
-  if (p === 0) return "0%";
+  if (p === 0 || p === 1) return `${p * 100}%`;
   if (p >= 0.001) return `${(p * 100).toPrecision(p > 0.9995 ? 5 : 3)}%`;
   const power = Math.floor(Math.log10(p));
   return `${(p / 10 ** power).toFixed(1)} × 10${[...String(power)].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] ?? "⁻").join("")}`;
 }
-const percent = (v) => `${(v * 100).toFixed(v < 0.1 && v > 0 ? 1 : 0)}%`;
+export const percent = (v) => `${(v * 100).toFixed(v < 0.1 && v > 0 ? 1 : 0)}%`;
+export const number = (v, digits = 4) => Math.abs(v) >= 1e5 ? Math.round(v).toLocaleString() : String(+v.toPrecision(digits));
+const START = { [Quantity.BUS_VOLTAGE]: 0.9, [Quantity.BRANCH_TEMPERATURE]: 100 };  // of a threshold; otherwise 1
+const hour = (run, i) => +(run.start_hour + i * run.hours_per_step).toFixed(2);
 
 export class Panels {
   constructor(doc, root, actions) {
@@ -92,9 +97,13 @@ export class Panels {
         this.number(r, "failures_per_year", "Failures per year", { min: 0, note: "In normal conditions, before the effects below" }),
         this.number(r, "repair_hours", "Mean repair time", { unit: "h", min: 0, note: "0 means no repair during the study" }), this.checkbox(r, "starts_out", "Out of service at the start")),
       this.effects(r.effects, "Weather effect on failures", { word: "Log failure rate", start: { coefficient: 0.1, side: Side.BELOW } }),
-      h("details", { open: r.wear_effect !== 0 }, h("summary", {}, "Wear over time"),
+      h("details", { open: r.wear_effect !== 0 || r.wear_limit !== 0 }, h("summary", {}, "Wear over time"),
+        h("button", { type: "button", onclick: () => fitDialog(Model.WEAR_MODEL, r, "Fit wear to readings", this.actions.api, () => this.doc.commit()) }, "Fit to a data file"),
         this.number(r, "initial_wear", "Wear at the start"), this.number(r, "wear_per_day", "Average wear per day"),
-        this.number(r, "wear_sigma", "Random variation after one day", { min: 0 }), this.number(r, "wear_effect", "Log failure rate per unit of wear")),
+        this.number(r, "wear_per_day_error", "Uncertainty of that average", { min: 0, note: "Standard error; each scenario draws its own rate" }),
+        this.number(r, "wear_sigma", "Random variation after one day", { min: 0 }),
+        this.select(r, "wear_process", "Wear can", [[WearProcess.WIENER, "rise and fall"], [WearProcess.GAMMA_PROCESS, "only rise"]]),
+        this.number(r, "wear_limit", "Worn out at", { min: 0, note: "Fails on reaching this; a repair sets the wear to 0. 0 means no limit." }), this.number(r, "wear_effect", "Log failure rate per unit of wear")),
     ];
   }
 
@@ -141,14 +150,26 @@ export class Panels {
     return [h("h2", {}, "Weather and other outside drivers"),
       h("p", { class: "hint" }, "Each follows a daily cycle plus a random deviation that fades over time. Elements react to them through their effects."),
       s.drivers.map((d) => h("details", { class: "card", open: s.drivers.length < 4 }, h("summary", {}, d.name || "Driver"), this.text(d, "name", "Name"), this.text(d, "unit", "Unit"),
-        this.number(d, "mean", "Average", { unit: d.unit }), this.number(d, "daily_swing", "Rise at the daily peak", { unit: d.unit }), this.number(d, "peak_hour", "Hour of the peak", { min: 0, max: 24 }),
-        this.number(d, "sigma", "Typical deviation", { unit: d.unit, min: 0, note: "One standard deviation" }), this.number(d, "reversion_hours", "Deviation fades over", { unit: "h", min: 0 }),
+        h("button", { type: "button", onclick: () => fitDialog(Model.DRIVER_MODEL, d, `Fit “${d.name}” to data`, this.actions.api, () => doc.commit()) }, "Fit to a data file"),
+        this.shape(d), this.number(d, "daily_swing", "Rise at the daily peak", { unit: d.unit }), this.number(d, "peak_hour", "Hour of the peak", { min: 0, max: 24 }),
+        this.number(d, "reversion_hours", "Deviation fades over", { unit: "h", min: 0 }),
         this.checkbox(d, "fixed_start", "Start from a known deviation"), d.fixed_start ? this.number(d, "start_deviation", "Deviation at the start", { unit: d.unit }) : null,
         this.observed(d), this.number(d, "shift", "Push samples toward extremes", { min: -10, max: 10, note: "Importance sampling, in standard deviations per step. Finds rare events sooner; 0 is off." }),
         h("button", { type: "button", class: "danger", onclick: () => doc.remove([`driver:${d.id}`]) }, "Delete driver"))),
       h("button", { type: "button", onclick: () => { const d = doc.add("driver", { unit: "", sigma: 1, reversion_hours: 24, peak_hour: 15 }); d.name = `Driver ${d.id}`; doc.commit(); } }, "Add a driver"),
       names.length > 1 ? this.section("Correlations", s.correlations.map((c) => h("fieldset", {}, h("legend", {}, "Correlation"), this.select(c, "a", "Between", names), this.select(c, "b", "And", names), this.number(c, "rho", "Correlation", { min: -1, max: 1 }), this.drop(s.correlations, c, "correlation"))),
         h("button", { type: "button", onclick: () => { s.correlations.push(create("Correlation", { a: names[0][0], b: names[1][0], rho: 0.5 })); doc.commit(); } }, "Add a correlation")) : null].flat();
+  }
+  /** What the driver does around its daily cycle: the shape of its distribution and that shape's numbers. */
+  shape(d) {
+    const x = d.distribution, { fields, signed } = FAMILIES[x.family], unit = d.unit;
+    const choice = h("select", { onchange: () => { assume(d, +choice.value); this.doc.commit(); } }, Object.entries(FAMILIES).filter(([v]) => +v !== Family.EMPIRICAL || x.family === Family.EMPIRICAL).map(([v, f]) => h("option", { value: v }, f.label)));
+    choice.value = String(x.family);
+    const row = this.row("Distribution", choice);
+    if (x.family === Family.NORMAL) return [row, this.number(d, "mean", "Average", { unit }), this.number(d, "sigma", "Typical deviation", { unit, min: 0, note: "One standard deviation" })];
+    const shift = d.mean ? this.number(d, "mean", "Added to it", { unit }) : null;
+    if (x.family === Family.EMPIRICAL) return [row, shift, h("p", { class: "hint" }, `${x.quantiles.length} quantiles, from ${number(x.quantiles[0])} to ${number(x.quantiles.at(-1))} ${unit}. Values outside this range never occur.`)];
+    return [row, this.number(x, "location", fields[0], { unit }), this.number(x, "scale", fields[1], { unit, min: 1e-9 }), fields[2] ? this.number(x, "shape", fields[2], signed ? { min: -5, max: 5 } : { min: 0.01 }) : null, shift];
   }
   observed(d) {
     return this.row("Known path", h("textarea", {
@@ -178,12 +199,15 @@ export class Panels {
     const q = QUANTITIES[c.quantity], unit = c.quantity === Quantity.DRIVER_VALUE ? this.doc.find("driver", c.element)?.unit : q.unit;
     const elements = q.kind ? [...(q.optional ? [[0, q.optional]] : []), ...this.names(q.kind)] : [];
     if (q.kind && !q.optional && !c.element && elements.length) c.element = elements[0][0];
-    const quantity = this.row("Measure", h("select", { onchange: (e) => { c.quantity = +e.target.value; c.element = 0; const next = QUANTITIES[c.quantity]; if (next.ac) this.doc.study.run.ac = true; if (c.quantity === Quantity.BUS_VOLTAGE) c.threshold = 0.9, c.comparison = Comparison.AT_MOST; if (next.flag || next.happens) c.threshold = 1, c.comparison = Comparison.AT_LEAST; if (next.kind && !next.optional) c.element = this.names(next.kind)[0]?.[0] ?? 0; this.doc.commit(); } },
+    const quantity = this.row("Measure", h("select", { onchange: (e) => { c.quantity = +e.target.value; c.element = 0; const next = QUANTITIES[c.quantity]; if (next.ac) this.doc.study.run.ac = true; c.threshold = START[c.quantity] ?? 1; c.comparison = c.quantity === Quantity.BUS_VOLTAGE ? Comparison.AT_MOST : Comparison.AT_LEAST; if (next.flag || next.happens) c.threshold = 1, c.comparison = Comparison.AT_LEAST; if (next.kind && !next.optional) c.element = this.names(next.kind)[0]?.[0] ?? 0; this.doc.commit(); } },
       Object.entries(QUANTITIES).map(([v, { label }]) => h("option", { value: v, selected: +v === c.quantity }, label))));
+    const is = h("select", { onchange: () => { c.comparison = +is.value; if (c.comparison === Comparison.BETWEEN && c.upper <= c.threshold) c.upper = c.threshold + Math.abs(c.threshold || 1) / 2; this.doc.commit(); } }, [[Comparison.AT_LEAST, "at least"], [Comparison.AT_MOST, "at most"], [Comparison.BETWEEN, "between"]].map(([v, t]) => h("option", { value: String(v) }, t)));
+    is.value = String(c.comparison);
     return h("fieldset", { class: "card" }, h("legend", {}, describe(this.doc, c)), quantity,
       q.kind ? (elements.length ? this.select(c, "element", "Of", elements, true) : h("p", { class: "hint" }, "The study has none of these yet.")) : null,
       usesVoltage(c) && !this.doc.study.run.ac ? h("p", { class: "notice" }, "Turn on “Compute voltages and losses” below to use this.") : null,
-      q.flag || q.happens ? null : [this.select(c, "comparison", "Is", [[Comparison.AT_LEAST, "at least"], [Comparison.AT_MOST, "at most"]], true), this.number(c, "threshold", "Value", { unit, scale: q.scale ?? 1 })],
+      q.flag || q.happens ? null : [this.row("Is", is),
+        this.number(c, "threshold", c.comparison === Comparison.BETWEEN ? "From" : "Value", { unit, scale: q.scale ?? 1 }), c.comparison === Comparison.BETWEEN ? this.number(c, "upper", "To", { unit, scale: q.scale ?? 1 }) : null],
       this.select(c, "when", "When", Object.entries(WHEN), true), this.drop(list, c, "condition"));
   }
 
@@ -202,8 +226,14 @@ export class Panels {
     if (targets.length > 1) out.push(this.section("Each condition alone", r.targets.map((t, i) => this.bar(targets[i], t.probability))));
     if (givens.length) out.push(h("p", { class: "hint" }, `The givens hold in ${probability(r.given.probability)} of all situations.`));
     if (ran.drivers.some((d) => d.shift) || ran.run.failure_boost > 1) out.push(h("p", { class: r.effective_samples < 100 ? "notice" : "hint" }, `Importance sampling: worth ${Math.round(r.effective_samples).toLocaleString()} equal samples; the largest weight is ${percent(r.largest_weight_share)} of the total.${r.effective_samples < 100 ? " Too few to trust; use a smaller push or boost." : ""}`));
-    if (r.joint_by_step.length > 1) out.push(this.section("When all conditions hold at once", this.chart(r.joint_by_step, ran.run)));
-    out.push(this.section("Unserved load", h("p", {}, `${+r.expected_unserved_mwh.toPrecision(3)} MWh expected; some load is cut in ${r.unserved.events ? probability(r.unserved.probability) : "none"} of scenarios.`)));
+    if (r.joint_by_step.length > 1) {
+      const top = Math.max(...r.joint_by_step), hours = r.joint_by_step.map((_, i) => hour(ran.run, i));
+      out.push(this.section("When all conditions hold at once", chart({ x: hours, lines: [{ y: r.joint_by_step }], yRange: [0, top || 1], xText: (v) => `${v} h`, yText: axis, label: "Probability in each step",
+        rest: `Highest: ${probability(top)} at hour ${hours[r.joint_by_step.indexOf(top)]}`, say: (i) => `Hour ${hours[i]}: ${probability(r.joint_by_step[i])}` })));
+    }
+    r.outcomes.forEach((o, i) => { const q = QUANTITIES[ran.targets[i].quantity]; if (!q.flag && !q.happens) out.push(this.range(named, ran.targets[i], o, ran.run)); });
+    if (r.responses.length) out.push(this.responses(r, named));
+    out.push(this.section("Energy not served", h("p", {}, `${+r.expected_unserved_mwh.toPrecision(3)} MWh expected; some load is cut in ${r.unserved.events ? probability(r.unserved.probability) : "none"} of scenarios.`)));
     if (ran.run.ac) {
       const low = [...r.buses].sort((a, b) => a.mean_lowest_voltage - b.mean_lowest_voltage).slice(0, 5);
       out.push(this.section("Voltage", h("p", {}, r.collapse.events ? `No stable voltage in ${probability(r.collapse.probability)} of scenarios at some point. Load in them still counts as served.` : "Every scenario had a voltage solution."),
@@ -215,11 +245,16 @@ export class Panels {
       const choose = h("select", { onchange: (ev) => actions.paintBy(ev.target.value) }, modes.map(([v, t]) => h("option", { value: v }, t)));
       choose.value = actions.mode;
       const rows = [...r.branches].sort((a, b) => b.mean_peak_loading - a.mean_peak_loading).slice(0, 15);
-      out.push(this.section("Lines and transformers", this.row("Colour the sheet by", choose), h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Peak loading", "Overload", "Out"].map((t) => h("th", { scope: "col" }, t)))),
-        h("tbody", {}, rows.map((b) => h("tr", {}, h("td", {}, h("button", { type: "button", class: "link", onclick: () => actions.focus(`branch:${b.id}`) }, named.find("branch", b.id)?.name ?? `#${b.id}`)), h("td", {}, percent(b.mean_peak_loading)), h("td", {}, probability(b.overload_probability)), h("td", {}, probability(b.out_probability)))))),
+      out.push(this.section("Lines and transformers", this.row("Colour the sheet by", choose), h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Peak loading", "Overload", "Out", "Answer if out"].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, rows.map((b) => h("tr", {}, h("td", {}, h("button", { type: "button", class: "link", onclick: () => actions.focus(`branch:${b.id}`) }, named.find("branch", b.id)?.name ?? `#${b.id}`)), h("td", {}, percent(b.mean_peak_loading)), h("td", {}, probability(b.overload_probability)), h("td", {}, probability(b.out_probability)), h("td", {}, b.out_probability ? probability(b.joint_if_out) : "–"))))),
       r.branches.length > 15 ? h("p", { class: "hint" }, `The 15 most loaded of ${r.branches.length}.`) : null));
     }
-    if (r.generators.length) out.push(this.section("Generators out at some point", [...r.generators].sort((a, b) => b.out_probability - a.out_probability).slice(0, 10).map((g) => this.bar(named.find("generator", g.id)?.name ?? `#${g.id}`, g.out_probability))));
+    if (r.generators.length) {
+      const rows = [...r.generators].sort((a, b) => b.out_probability * b.joint_if_out - a.out_probability * a.joint_if_out || b.out_probability - a.out_probability).slice(0, 10);
+      out.push(this.section("Generators", h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Out", "Answer if out"].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, rows.map((g) => h("tr", {}, h("td", {}, h("button", { type: "button", class: "link", onclick: () => actions.focus(`generator:${g.id}`) }, named.find("generator", g.id)?.name ?? `#${g.id}`)), h("td", {}, probability(g.out_probability)), h("td", {}, g.out_probability ? probability(g.joint_if_out) : "–"))))),
+      h("p", { class: "hint" }, "Out at some point, and the probability asked for in those scenarios.")));
+    }
     if (r.cascade_limit_hits) out.push(h("p", { class: "notice" }, `${r.cascade_limit_hits} scenario steps were still tripping after 20 rounds and stopped there.`));
     out.push(h("p", { class: "hint" }, `${r.scenarios.toLocaleString()} scenarios in ${r.elapsed_seconds.toFixed(2)} s on ${r.threads} threads (${r.instruction_set.toUpperCase()}).`));
     return out;
@@ -229,22 +264,36 @@ export class Panels {
     fill.style.setProperty("--p", `${Math.min(100, p * 100)}%`);  // a style attribute would break the page's security policy
     return h("div", { class: "bar" }, h("span", {}, label), h("b", {}, probability(p)), fill);
   }
-  chart(values, run) {
-    const W = 300, H = 96, NS = "http://www.w3.org/2000/svg", top = Math.max(...values) || 1;
-    const x = (i) => ((i + 0.5) / values.length) * W, y = (v) => H - 4 - (v / top) * (H - 12);
-    const make = (tag, attributes) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
-    const svg = make("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Highest ${probability(top)}` }), line = values.map((v, i) => `${x(i)},${y(v)}`).join(" ");
-    const mark = make("line", { y1: 0, y2: H, class: "cursor", visibility: "hidden" });
-    svg.append(make("polygon", { points: `${x(0)},${H - 4} ${line} ${x(values.length - 1)},${H - 4}`, class: "area" }), make("polyline", { points: line, class: "curve" }), mark);
-    const hour = (i) => +(run.start_hour + i * run.hours_per_step).toFixed(2), say = h("p", { class: "hint" }), rest = `Hour ${hour(0)} to ${hour(values.length - 1)}; highest ${probability(top)}`;
-    say.textContent = rest;
-    svg.addEventListener("pointermove", (e) => {
-      const b = svg.getBoundingClientRect(), i = Math.max(0, Math.min(values.length - 1, Math.floor(((e.clientX - b.left) / b.width) * values.length)));
-      for (const k of ["x1", "x2"]) mark.setAttribute(k, x(i));
-      mark.setAttribute("visibility", "visible");
-      say.textContent = `Hour ${hour(i)}: ${probability(values[i])}`;
-    });
-    svg.addEventListener("pointerleave", () => { mark.setAttribute("visibility", "hidden"); say.textContent = rest; });
-    return h("div", {}, svg, say);
+  /** What the quantity of a target does: its range over time, and the chance of passing any other value. */
+  range(named, c, o, run) {
+    const q = QUANTITIES[c.quantity], unit = c.quantity === Quantity.DRIVER_VALUE ? named.find("driver", c.element)?.unit ?? "" : q.unit ?? "", of = (list) => list.map((v) => v * (q.scale ?? 1));
+    const say = (v) => `${number(v)}${unit && unit !== "%" ? " " : ""}${unit}`, between = c.comparison === Comparison.BETWEEN, atLeast = c.comparison === Comparison.AT_LEAST;
+    const item = c.element ? named.find(q.kind, c.element)?.name : "", title = c.quantity === Quantity.DRIVER_VALUE ? item : `${q.label}${item ? ` of ${item}` : ""}`;
+    const limits = of(between ? [c.threshold, c.upper] : [c.threshold]), parts = [];
+    if (o.middle.length > 1) {
+      const [low, middle, high] = [o.low, o.middle, o.high].map(of), x = middle.map((_, i) => hour(run, i));
+      parts.push(chart({ x, band: [low, high], lines: [{ y: middle }], marks: limits.map((y) => ({ y, text: say(y) })), xText: (v) => `${v} h`, yText: (v) => number(v), label: `Range of ${title} over time`,
+        rest: "Line: median. Band: the middle 90% of scenarios. Dashed: the value asked about.", say: (i) => `Hour ${x[i]}: ${say(middle[i])}, 90% between ${say(low[i])} and ${say(high[i])}` }));
+    }
+    const v = of(o.quantiles), last = v.length - 1;
+    if (v.length && v[0] < v[last]) {
+      const at = (p) => say(v[Math.round(p * last)]), any = c.when === When.ANY_STEP, p = v.map((x) => atLeast ? 1 - v.indexOf(x) / last : v.lastIndexOf(x) / last);
+      const which = c.when === When.LAST_STEP ? "Last value" : between ? `Value ${any ? "nearest to" : "farthest from"} the middle of the range` : any === atLeast ? "Highest value" : "Lowest value";
+      parts.push(h("p", {}, `${which} in a scenario: median ${at(0.5)}, 90% between ${at(0.05)} and ${at(0.95)}.`));
+      if (!between) parts.push(chart({ x: v, lines: [{ y: p }], yRange: [0, 1], marks: limits.map((x) => ({ x, text: say(x) })), xText: (x) => number(x), yText: percent, label: `Probability by value of ${title}`, height: 110,
+        rest: "Probability, had you asked about another value", say: (i) => `${atLeast ? "≥" : "≤"} ${say(v[i])} ${WHEN[c.when]}: ${percent(p[i])}` }));
+    }
+    return parts.length ? this.section(title, parts) : null;
+  }
+  /** How the answer depends on each driver. */
+  responses(r, named) {
+    const word = { [Summary.MEAN]: "Average", [Summary.LOWEST]: "Lowest", [Summary.HIGHEST]: "Highest" }, shown = r.responses.filter((x) => x.share >= 0.005).slice(0, 4);
+    return this.section("What the answer depends on", shown.length ? null : h("p", { class: "hint" }, "No driver alone changes it noticeably."), shown.map((x) => {
+      const d = named.find("driver", x.driver), unit = d.unit ? ` ${d.unit}` : "", name = `${word[x.summary]} ${d.name.toLowerCase()}`;
+      return h("div", {}, h("p", {}, h("b", {}, name), ` explains ${percent(x.share)} of whether it happens.`), chart({ x: x.value, lines: [{ y: x.probability }], yRange: [0, Math.max(...x.probability) || 1], xText: (v) => number(v), yText: axis, label: `Probability by ${name.toLowerCase()}`, height: 110,
+        rest: `Probability by ${name.toLowerCase()}${unit && `, in${unit}`}`, say: (i) => `Near ${number(x.value[i], 3)}${unit}: ${probability(x.probability[i])}` }));
+    }));
   }
 }
+/** Probabilities on an axis: round, so short. */
+const axis = (p) => p === 0 || p >= 1e-4 ? `${+(p * 100).toPrecision(3)}%` : p.toExponential(0);

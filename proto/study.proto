@@ -83,6 +83,11 @@ message Load {
   double demand_mvar = 10;  // varies with the demand
 }
 
+enum WearProcess {
+  WIENER = 0;         // drift plus Gaussian noise; can also fall
+  GAMMA_PROCESS = 1;  // never falls: gamma distributed increments with the same mean and variance
+}
+
 // Endogenous: how a component fails, is repaired and wears out.
 // Failure rate = failures_per_year * exp(sum of effects + wear_effect * wear).
 message Reliability {
@@ -94,6 +99,9 @@ message Reliability {
   double wear_per_day = 6;
   double wear_sigma = 7;  // standard deviation after one day
   double wear_effect = 8;
+  WearProcess wear_process = 9;
+  double wear_limit = 10;          // the component fails when its wear reaches this, and a repair sets the wear to 0; 0 = none
+  double wear_per_day_error = 11;  // standard error of wear_per_day: each scenario draws its own rate
 }
 
 // Temperature follows ambient + rise_c * loading^exponent with a first-order lag.
@@ -118,7 +126,28 @@ message Effect {
   Side side = 4;
 }
 
-// Exogenous: mean + daily cycle + a mean-reverting Gaussian deviation.
+enum Family {            // location, scale, shape
+  NORMAL = 0;             // use sigma of the driver instead
+  LOGNORMAL = 1;          // lower end, median above it, sd of the logarithm
+  WEIBULL = 2;            // lower end, scale, shape
+  GAMMA = 3;              // lower end, scale, shape
+  GUMBEL = 4;             // mode, scale
+  EXTREME_VALUE = 5;      // location, scale, xi (positive = heavy upper tail)
+  PARETO = 6;             // threshold, scale, xi
+  STUDENT = 7;            // centre, scale, degrees of freedom
+  EMPIRICAL = 8;          // quantiles
+}
+
+// Distribution of a driver's deviation from its mean and daily cycle. Memory and correlations act on its normal scores.
+message Distribution {
+  Family family = 1;
+  double location = 2;
+  double scale = 3;
+  double shape = 4;
+  repeated double quantiles = 5;  // at evenly spaced probabilities from 0 to 1, ascending
+}
+
+// Exogenous: mean + daily cycle + a mean-reverting deviation, Gaussian unless a distribution is given.
 message Driver {
   uint32 id = 1;
   string name = 2;
@@ -132,6 +161,7 @@ message Driver {
   double start_deviation = 10;
   repeated double observed = 11;  // one value per step, last one held; makes this driver a given
   double shift = 12;  // importance sampling: moves the random input by this many sigmas per step
+  Distribution distribution = 13;  // replaces sigma
 }
 
 // Correlation between the random inputs of two drivers. Unlisted pairs are independent.
@@ -159,6 +189,7 @@ enum Quantity {
 enum Comparison {
   AT_LEAST = 0;
   AT_MOST = 1;
+  BETWEEN = 2;  // threshold <= value <= upper
 }
 
 enum When {
@@ -173,6 +204,7 @@ message Condition {
   Comparison comparison = 3;
   double threshold = 4;
   When when = 5;
+  double upper = 6;
 }
 
 message RunSettings {
@@ -198,11 +230,13 @@ message BranchResult {
   double mean_peak_loading = 2;
   double overload_probability = 3;  // loading above 1 in any step
   double out_probability = 4;
+  double joint_if_out = 5;  // P(all targets hold | the branch is out in some step)
 }
 
 message GeneratorResult {
   uint32 id = 1;
   double out_probability = 2;  // out in any step
+  double joint_if_out = 3;
 }
 
 message BusResult {
@@ -215,6 +249,31 @@ message DriverResult {
   uint32 id = 1;
   repeated double mean = 2;  // per step
   repeated double sd = 3;
+}
+
+// Range of one target's quantity. The deciding value of a scenario is the one that settles the condition: for "at least, in any
+// step" the highest, for "at least, in every step" the lowest, and so on. Its distribution gives the probability of success for
+// any other threshold.
+message Outcome {
+  repeated double quantiles = 1;  // of the deciding value, at evenly spaced probabilities from 0 to 1
+  repeated double low = 2;        // per step: 5%, 50% and 95% quantiles; empty for very long studies
+  repeated double middle = 3;
+  repeated double high = 4;
+}
+
+enum Summary {
+  MEAN = 0;  // of the driver over the steps
+  LOWEST = 1;
+  HIGHEST = 2;
+}
+
+// How the probability that all targets hold changes with one driver.
+message Response {
+  uint32 driver = 1;
+  Summary summary = 2;             // the one that tells most
+  double share = 3;                // part of the variance of success that it alone explains
+  repeated double value = 4;       // mean within each of up to 20 equally likely bins
+  repeated double probability = 5;
 }
 
 // Everything here is conditional on the givens, except `given` itself.
@@ -237,6 +296,8 @@ message Result {
   uint32 threads = 16;
   string instruction_set = 17;
   Estimate collapse = 18;  // no voltage solution in some step; only with ac
+  repeated Outcome outcomes = 19;    // one per target
+  repeated Response responses = 20;  // largest share first; empty if success is too rare, or certain
 }
 
 message StudyInfo {
@@ -247,4 +308,63 @@ message StudyInfo {
 
 message StudyList {
   repeated StudyInfo studies = 1;
+}
+
+// --- models from data: POST /api/fit -----------------------------------------------------------------------------
+
+enum Model {
+  DRIVER_MODEL = 0;
+  WEAR_MODEL = 1;
+}
+
+message FitRequest {
+  string csv = 1;           // column names in the first row
+  Model model = 2;
+  string column = 3;        // values to fit; empty = only list the columns, unless there is just one
+  string time = 4;          // empty = find it
+  string distribution = 5;  // driver: normal, auto, empirical or a family to assume
+  bool no_cycle = 6;        // driver
+  string unit = 7;          // wear: column that names the unit
+  string maintenance = 8;   // wear: column that is not 0 at the first reading after a reset
+  string covariate = 9;     // wear: column whose effect on the reading is removed
+  double limit = 10;        // wear: value at which a unit is worn out; 0 = none
+}
+
+message Parameter {
+  string name = 1;
+  double value = 2;
+  double error = 3;  // standard error; 0 = not known
+}
+
+message Candidate {
+  string name = 1;
+  double aic = 2;       // lower is better
+  double distance = 3;  // largest gap between the distribution functions of data and model
+}
+
+message WornUnit {
+  string name = 1;  // empty = a new unit like these
+  double rate = 2;  // per day
+  double error = 3;
+  double last = 4;  // latest reading
+  repeated double life = 5;  // days until the limit with probability 5%, 50% and 95%; infinite if it may never come
+}
+
+message FitResult {
+  repeated string columns = 1;  // of numbers
+  repeated string labels = 2;   // of text
+  string time = 3;
+  string column = 4;            // the one fitted; empty = none yet
+  uint32 count = 5;
+  double effective = 6;         // independent values that would tell as much about the distribution
+  Driver driver = 7;            // mean, daily_swing, peak_hour, sigma, reversion_hours, distribution
+  double coverage = 8;          // share of the last 30% of the data within the 90% band fitted on the rest; -1 = too few data
+  repeated Candidate candidates = 9;
+  double low = 10;              // range of the bins
+  double high = 11;
+  repeated double seen = 12;    // share of the data in each bin, daily cycle removed
+  repeated double expected = 13;  // the same from the model
+  Reliability wear = 14;        // wear_per_day, wear_per_day_error, wear_sigma, wear_process
+  repeated WornUnit units = 15;
+  repeated Parameter parameters = 16;
 }

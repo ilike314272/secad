@@ -32,6 +32,7 @@ class SparseLU {
   size_t entries() const { return li_.size() + ui_.size() + n_; }
 
  private:
+  friend class AcBatch;
   size_t n_ = 0;
   std::vector<int64_t> aptr_, lp_, up_;
   std::vector<int32_t> acol_, order_, row_, at_, li_, ui_;  // order_: A's row per step; row_: A's column per step; at_: its inverse

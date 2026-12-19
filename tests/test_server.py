@@ -9,6 +9,7 @@ import time
 import unittest
 
 import common
+import numpy as np
 from pgweb import server, study_pb2 as pb
 
 PROTOBUF = {"Content-Type": "application/x-protobuf"}
@@ -95,6 +96,43 @@ class Server(unittest.TestCase):
         status, body, _ = self.ask("POST", "/api/run", s.SerializeToString(), PROTOBUF)
         self.assertEqual((status, body), (422, b"Branch T1-4 refers to id 77, which does not exist"))
         self.assertEqual(self.ask("POST", "/api/run", b"\xff\xff\xff", PROTOBUF)[0], 422)
+
+    def test_fit(self):
+        def ask(**q):
+            status, body, _ = self.ask("POST", "/api/fit", pb.FitRequest(**q).SerializeToString(), PROTOBUF)
+            return pb.FitResult.FromString(body) if status == 200 else (status, body.decode())
+        rng = np.random.default_rng(0)
+        wind = 8 * rng.weibull(2, 24 * 120)
+        csv = "when,wind,site\n" + "\n".join(f"2024-{1 + i // 720:02d}-{1 + i // 24 % 30 if i // 720 != 1 else 1 + i // 24 % 28:02d} {i % 24:02d}:00,{v:.3f},a" for i, v in enumerate(wind))
+        r = ask(csv=csv, distribution="auto")
+        self.assertEqual((r.time, r.column, list(r.labels), r.driver.distribution.family), ("when", "wind", ["site"], pb.WEIBULL))
+        self.assertLess(abs(r.driver.distribution.scale - 8), 0.5)
+        np.testing.assert_allclose(r.seen, r.expected, atol=0.03)
+        s = common.nine_bus()  # what comes back can go straight into a study
+        for field in ("mean", "daily_swing", "peak_hour", "sigma", "reversion_hours"):
+            setattr(s.drivers[1], field, getattr(r.driver, field))
+        s.drivers[1].distribution.CopyFrom(r.driver.distribution)
+        s.run.scenarios = 500
+        self.assertEqual(self.ask("POST", "/api/run", s.SerializeToString(), PROTOBUF)[0], 200)
+        rows = ["day,loss,unit,load"]
+        for u, rate in (("T1", 0.02), ("T2", 0.06)):
+            y = 1.0
+            for day in range(200):
+                y += rate + 0.02 * rng.standard_normal()
+                rows.append(f"{day},{y},{u},{rng.random()}")
+        csv = "\n".join(rows)
+        r = ask(csv=csv, model=pb.WEAR_MODEL)
+        self.assertEqual((list(r.columns), r.column), (["loss", "load"], ""))
+        r = ask(csv=csv, model=pb.WEAR_MODEL, column="loss", unit="unit", covariate="load", limit=20)
+        self.assertEqual([u.name for u in r.units], ["", "T1", "T2"])
+        self.assertLess(abs(r.units[2].rate - 0.06), 0.01)
+        self.assertLess(r.units[2].life[0], r.units[2].life[1])
+        self.assertLess(abs(r.units[2].life[1] - (20 - r.units[2].last) / r.units[2].rate), 5)
+        self.assertEqual(ask(csv="a,b\nx,y\n")[0], 422)
+        self.assertEqual(ask(csv=csv, column="nothing"), (422, "There is no column nothing"))
+        self.assertEqual(ask(csv=csv, column="loss", distribution="odd")[0], 422)
+        self.assertEqual(ask(csv="day,x\n1,1\n2,1\n3,1\n")[0], 422)
+        self.assertEqual(self.ask("POST", "/api/fit", b"\xff\xff", PROTOBUF)[0], 400)
 
     def test_studies(self):
         data = common.nine_bus().SerializeToString()

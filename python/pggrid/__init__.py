@@ -139,6 +139,23 @@ def ac_flow(c, enforce_q=False, tolerance=1e-8, flat=False):
     return Flow(vm, va, flow, p, q, n)
 
 
+def ac_flow_many(c, pd=None, qd=None, pg=None, gen_on=None, branch_on=None, tolerance=1e-8):
+    """AC flows of many variants of one case with reactive limits, eight at a time: several times faster than a loop.
+
+    Every argument is one row per variant, or None to keep the case's values. Returns vm, va (NaN without a solution) and the
+    number of Newton steps per variant (negative without a solution)."""
+    given = {"pd": (pd, len(c.pd), "f8"), "qd": (qd, len(c.pd), "f8"), "pg": (pg, len(c.pg), "f8"), "gen_on": (gen_on, len(c.pg), "u1"), "branch_on": (branch_on, len(c.x), "u1")}
+    rows = {k: np.ascontiguousarray(a, t) for k, (a, _, t) in given.items() if a is not None}
+    count = len(next(iter(rows.values()))) if rows else 1
+    for k, a in rows.items():
+        if a.shape != (count, given[k][1]):
+            raise ValueError(f"{k} must have the shape {(count, given[k][1])}, not {a.shape}")
+    vm, va = np.ones((count, len(c.pd))), np.tile(dc_flow(c)[0], (count, 1))
+    steps = np.empty(count, "i4")
+    _call("pgg_ac_flow_many", ctypes.byref(_case(c)), count, *(rows.get(k) for k in given), float(tolerance), vm, va, steps)
+    return vm, va, steps
+
+
 def loading_margin(c, enforce_q=False, t_max=10.0, accuracy=1e-5):
     """How far all loads and generation can grow together before no voltage solution exists (0.3 = 30%)."""
     out = _d()

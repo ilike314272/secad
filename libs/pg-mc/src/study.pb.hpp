@@ -5,10 +5,14 @@
 namespace pb {
 
 enum BranchKind : uint32_t { LINE = 0, TRANSFORMER = 1 };
+enum WearProcess : uint32_t { WIENER = 0, GAMMA_PROCESS = 1 };
 enum Side : uint32_t { BOTH = 0, ABOVE = 1, BELOW = 2 };
+enum Family : uint32_t { NORMAL = 0, LOGNORMAL = 1, WEIBULL = 2, GAMMA = 3, GUMBEL = 4, EXTREME_VALUE = 5, PARETO = 6, STUDENT = 7, EMPIRICAL = 8 };
 enum Quantity : uint32_t { BRANCH_LOADING = 0, BRANCH_TEMPERATURE = 1, BRANCH_OUT = 2, GENERATOR_OUT = 3, GENERATORS_OUT = 4, BRANCHES_OUT = 5, UNSERVED_MW = 6, DRIVER_VALUE = 7, GENERATOR_WEAR = 8, BRANCH_WEAR = 9, BUS_VOLTAGE = 10, VOLTAGE_COLLAPSE = 11 };
-enum Comparison : uint32_t { AT_LEAST = 0, AT_MOST = 1 };
+enum Comparison : uint32_t { AT_LEAST = 0, AT_MOST = 1, BETWEEN = 2 };
 enum When : uint32_t { ANY_STEP = 0, EVERY_STEP = 1, LAST_STEP = 2 };
+enum Summary : uint32_t { MEAN = 0, LOWEST = 1, HIGHEST = 2 };
+enum Model : uint32_t { DRIVER_MODEL = 0, WEAR_MODEL = 1 };
 
 struct Bus {
   uint32_t id = 0;
@@ -73,6 +77,9 @@ struct Reliability {
   double wear_per_day = 0;
   double wear_sigma = 0;
   double wear_effect = 0;
+  uint32_t wear_process = 0;  // WearProcess
+  double wear_limit = 0;
+  double wear_per_day_error = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -85,6 +92,9 @@ struct Reliability {
         case 6: r.one(wire, wear_per_day); break;
         case 7: r.one(wire, wear_sigma); break;
         case 8: r.one(wire, wear_effect); break;
+        case 9: r.one(wire, wear_process); break;
+        case 10: r.one(wire, wear_limit); break;
+        case 11: r.one(wire, wear_per_day_error); break;
         default: r.skip(wire);
       }
   }
@@ -97,6 +107,9 @@ struct Reliability {
     w.one(6, wear_per_day);
     w.one(7, wear_sigma);
     w.one(8, wear_effect);
+    w.one(9, wear_process);
+    w.one(10, wear_limit);
+    w.one(11, wear_per_day_error);
   }
 };
 
@@ -277,6 +290,33 @@ struct Load {
   }
 };
 
+struct Distribution {
+  uint32_t family = 0;  // Family
+  double location = 0;
+  double scale = 0;
+  double shape = 0;
+  std::vector<double> quantiles;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, family); break;
+        case 2: r.one(wire, location); break;
+        case 3: r.one(wire, scale); break;
+        case 4: r.one(wire, shape); break;
+        case 5: r.many(wire, quantiles); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, family);
+    w.one(2, location);
+    w.one(3, scale);
+    w.one(4, shape);
+    w.many(5, quantiles);
+  }
+};
+
 struct Driver {
   uint32_t id = 0;
   std::string name;
@@ -290,6 +330,7 @@ struct Driver {
   double start_deviation = 0;
   std::vector<double> observed;
   double shift = 0;
+  Distribution distribution;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -306,6 +347,7 @@ struct Driver {
         case 10: r.one(wire, start_deviation); break;
         case 11: r.many(wire, observed); break;
         case 12: r.one(wire, shift); break;
+        case 13: r.one(wire, distribution); break;
         default: r.skip(wire);
       }
   }
@@ -322,6 +364,7 @@ struct Driver {
     w.one(10, start_deviation);
     w.many(11, observed);
     w.one(12, shift);
+    w.one(13, distribution);
   }
 };
 
@@ -352,6 +395,7 @@ struct Condition {
   uint32_t comparison = 0;  // Comparison
   double threshold = 0;
   uint32_t when = 0;  // When
+  double upper = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -361,6 +405,7 @@ struct Condition {
         case 3: r.one(wire, comparison); break;
         case 4: r.one(wire, threshold); break;
         case 5: r.one(wire, when); break;
+        case 6: r.one(wire, upper); break;
         default: r.skip(wire);
       }
   }
@@ -370,6 +415,7 @@ struct Condition {
     w.one(3, comparison);
     w.one(4, threshold);
     w.one(5, when);
+    w.one(6, upper);
   }
 };
 
@@ -477,6 +523,7 @@ struct BranchResult {
   double mean_peak_loading = 0;
   double overload_probability = 0;
   double out_probability = 0;
+  double joint_if_out = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -485,6 +532,7 @@ struct BranchResult {
         case 2: r.one(wire, mean_peak_loading); break;
         case 3: r.one(wire, overload_probability); break;
         case 4: r.one(wire, out_probability); break;
+        case 5: r.one(wire, joint_if_out); break;
         default: r.skip(wire);
       }
   }
@@ -493,24 +541,28 @@ struct BranchResult {
     w.one(2, mean_peak_loading);
     w.one(3, overload_probability);
     w.one(4, out_probability);
+    w.one(5, joint_if_out);
   }
 };
 
 struct GeneratorResult {
   uint32_t id = 0;
   double out_probability = 0;
+  double joint_if_out = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
       switch (field) {
         case 1: r.one(wire, id); break;
         case 2: r.one(wire, out_probability); break;
+        case 3: r.one(wire, joint_if_out); break;
         default: r.skip(wire);
       }
   }
   void write(Writer &w) const {
     w.one(1, id);
     w.one(2, out_probability);
+    w.one(3, joint_if_out);
   }
 };
 
@@ -556,6 +608,57 @@ struct DriverResult {
   }
 };
 
+struct Outcome {
+  std::vector<double> quantiles;
+  std::vector<double> low;
+  std::vector<double> middle;
+  std::vector<double> high;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.many(wire, quantiles); break;
+        case 2: r.many(wire, low); break;
+        case 3: r.many(wire, middle); break;
+        case 4: r.many(wire, high); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.many(1, quantiles);
+    w.many(2, low);
+    w.many(3, middle);
+    w.many(4, high);
+  }
+};
+
+struct Response {
+  uint32_t driver = 0;
+  uint32_t summary = 0;  // Summary
+  double share = 0;
+  std::vector<double> value;
+  std::vector<double> probability;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, driver); break;
+        case 2: r.one(wire, summary); break;
+        case 3: r.one(wire, share); break;
+        case 4: r.many(wire, value); break;
+        case 5: r.many(wire, probability); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, driver);
+    w.one(2, summary);
+    w.one(3, share);
+    w.many(4, value);
+    w.many(5, probability);
+  }
+};
+
 struct Result {
   Estimate joint;
   std::vector<Estimate> targets;
@@ -575,6 +678,8 @@ struct Result {
   uint32_t threads = 0;
   std::string instruction_set;
   Estimate collapse;
+  std::vector<Outcome> outcomes;
+  std::vector<Response> responses;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -597,6 +702,8 @@ struct Result {
         case 16: r.one(wire, threads); break;
         case 17: r.one(wire, instruction_set); break;
         case 18: r.one(wire, collapse); break;
+        case 19: r.many(wire, outcomes); break;
+        case 20: r.many(wire, responses); break;
         default: r.skip(wire);
       }
   }
@@ -619,6 +726,8 @@ struct Result {
     w.one(16, threads);
     w.one(17, instruction_set);
     w.one(18, collapse);
+    w.many(19, outcomes);
+    w.many(20, responses);
   }
 };
 
@@ -655,6 +764,177 @@ struct StudyList {
   }
   void write(Writer &w) const {
     w.many(1, studies);
+  }
+};
+
+struct FitRequest {
+  std::string csv;
+  uint32_t model = 0;  // Model
+  std::string column;
+  std::string time;
+  std::string distribution;
+  bool no_cycle = false;
+  std::string unit;
+  std::string maintenance;
+  std::string covariate;
+  double limit = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, csv); break;
+        case 2: r.one(wire, model); break;
+        case 3: r.one(wire, column); break;
+        case 4: r.one(wire, time); break;
+        case 5: r.one(wire, distribution); break;
+        case 6: r.one(wire, no_cycle); break;
+        case 7: r.one(wire, unit); break;
+        case 8: r.one(wire, maintenance); break;
+        case 9: r.one(wire, covariate); break;
+        case 10: r.one(wire, limit); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, csv);
+    w.one(2, model);
+    w.one(3, column);
+    w.one(4, time);
+    w.one(5, distribution);
+    w.one(6, no_cycle);
+    w.one(7, unit);
+    w.one(8, maintenance);
+    w.one(9, covariate);
+    w.one(10, limit);
+  }
+};
+
+struct Parameter {
+  std::string name;
+  double value = 0;
+  double error = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, name); break;
+        case 2: r.one(wire, value); break;
+        case 3: r.one(wire, error); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, name);
+    w.one(2, value);
+    w.one(3, error);
+  }
+};
+
+struct Candidate {
+  std::string name;
+  double aic = 0;
+  double distance = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, name); break;
+        case 2: r.one(wire, aic); break;
+        case 3: r.one(wire, distance); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, name);
+    w.one(2, aic);
+    w.one(3, distance);
+  }
+};
+
+struct WornUnit {
+  std::string name;
+  double rate = 0;
+  double error = 0;
+  double last = 0;
+  std::vector<double> life;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, name); break;
+        case 2: r.one(wire, rate); break;
+        case 3: r.one(wire, error); break;
+        case 4: r.one(wire, last); break;
+        case 5: r.many(wire, life); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, name);
+    w.one(2, rate);
+    w.one(3, error);
+    w.one(4, last);
+    w.many(5, life);
+  }
+};
+
+struct FitResult {
+  std::vector<std::string> columns;
+  std::vector<std::string> labels;
+  std::string time;
+  std::string column;
+  uint32_t count = 0;
+  double effective = 0;
+  Driver driver;
+  double coverage = 0;
+  std::vector<Candidate> candidates;
+  double low = 0;
+  double high = 0;
+  std::vector<double> seen;
+  std::vector<double> expected;
+  Reliability wear;
+  std::vector<WornUnit> units;
+  std::vector<Parameter> parameters;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.many(wire, columns); break;
+        case 2: r.many(wire, labels); break;
+        case 3: r.one(wire, time); break;
+        case 4: r.one(wire, column); break;
+        case 5: r.one(wire, count); break;
+        case 6: r.one(wire, effective); break;
+        case 7: r.one(wire, driver); break;
+        case 8: r.one(wire, coverage); break;
+        case 9: r.many(wire, candidates); break;
+        case 10: r.one(wire, low); break;
+        case 11: r.one(wire, high); break;
+        case 12: r.many(wire, seen); break;
+        case 13: r.many(wire, expected); break;
+        case 14: r.one(wire, wear); break;
+        case 15: r.many(wire, units); break;
+        case 16: r.many(wire, parameters); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.many(1, columns);
+    w.many(2, labels);
+    w.one(3, time);
+    w.one(4, column);
+    w.one(5, count);
+    w.one(6, effective);
+    w.one(7, driver);
+    w.one(8, coverage);
+    w.many(9, candidates);
+    w.one(10, low);
+    w.one(11, high);
+    w.many(12, seen);
+    w.many(13, expected);
+    w.one(14, wear);
+    w.many(15, units);
+    w.many(16, parameters);
   }
 };
 

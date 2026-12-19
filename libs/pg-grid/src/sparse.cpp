@@ -188,11 +188,10 @@ void SparseLU::solve(double *b, size_t lanes, size_t stride, Vec &work) const {
     for (size_t k = 0; k < n_; ++k) {
       double *y = w + k * lanes;
       std::copy_n(b + (size_t)order_[k] * stride, lanes, y);
-      for (int64_t q = up_[k]; q < up_[k + 1]; ++q) pgm_daxpy(lanes, -ux_[(size_t)q], w + (size_t)ui_[(size_t)q] * lanes, y);
-      pgm_dscal(lanes, inverse_[k], y);
+      pgm_dsparse_row(lanes, (size_t)(up_[k + 1] - up_[k]), ui_.data() + up_[k], ux_.data() + up_[k], w, lanes, y, inverse_[k]);
     }
     for (size_t k = n_; k-- > 0;)
-      for (int64_t q = lp_[k]; q < lp_[k + 1]; ++q) pgm_daxpy(lanes, -lx_[(size_t)q], w + (size_t)li_[(size_t)q] * lanes, w + k * lanes);
+      if (lp_[k + 1] > lp_[k]) pgm_dsparse_row(lanes, (size_t)(lp_[k + 1] - lp_[k]), li_.data() + lp_[k], lx_.data() + lp_[k], w, lanes, w + k * lanes, 1);
   }
   for (size_t k = 0; k < n_; ++k) std::copy_n(w + k * lanes, lanes, b + (size_t)row_[k] * stride);
 }

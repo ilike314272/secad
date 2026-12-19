@@ -1,4 +1,4 @@
-"""Measure the kernels, network analysis, engine, web server and database. Close other programs first.
+"""Measure the kernels, network analysis, model fitting, engine, web server and database. Close other programs first.
 
     python benchmarks/run.py                          # everything
     python benchmarks/run.py engine server            # some of it
@@ -71,6 +71,30 @@ def network():
     show("9 buses: the same from the energy function", best(m.energy_clearing), "ms")
     mw, q = case.rts79_units()
     show("32 units: loss of load over 8,760 hours", best(lambda: pg.adequacy(mw, q, np.full(8760, 2500.0))), "ms")
+
+
+def probability():
+    import numpy as np
+    import pgprob as pp
+    rng = np.random.default_rng(1)
+    hours = np.arange(8760.0 * 5)
+    z = np.empty(len(hours))
+    z[0] = 0
+    e = rng.standard_normal(len(hours)) * np.sqrt(1 - 0.95 ** 2)
+    for i in range(1, len(z)):
+        z[i] = 0.95 * z[i - 1] + e[i]
+    wind = pp.Dist("weibull", 0, 8, 2).from_normal(z)
+    show("5 years of hourly data: normal driver", best(lambda: pp.fit_driver(hours, wind, check=False)), "ms")
+    show("5 years of hourly data: best of all distributions", best(lambda: pp.fit_driver(hours, wind, "auto", check=False)), "ms")
+    unit, days = np.repeat(np.arange(200), 500), np.tile(np.arange(500.0), 200)
+    wear = (0.05 * days + rng.standard_normal(len(days)) * 0.1 + np.cumsum(rng.standard_normal((200, 500)) * 0.1, 1).ravel())
+    show("wear of 200 units, 500 readings each, by unit", best(lambda: pp.fit_fleet(days, wear, unit)), "ms")
+    t = np.linspace(1, 5000, 10_000)
+    show("first-passage probability at 10,000 times", best(lambda: pp.first_passage(5, 0.01, 0.1, t, 0.002)), "ms")
+    load, strength = pp.Dist("gumbel", 80, 6), pp.Dist("lognormal", 0, 170, 0.08)
+    g = lambda u: strength.from_normal(u[:, 1]) - load.from_normal(u[:, 0])
+    show("rare failure by FORM", best(lambda: pp.form(g, 2)), "ms")
+    show("the same by subset simulation", best(lambda: pp.subset(g, 2)), "ms")
 
 
 def engine():
@@ -252,7 +276,7 @@ def quality(search, np):
 
 
 def main():
-    parts = {"math": math_kernels, "network": network, "engine": engine, "server": server, "database": database}
+    parts = {"math": math_kernels, "network": network, "probability": probability, "engine": engine, "server": server, "database": database}
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("parts", nargs="*", metavar="PART", help=f"any of: {', '.join(parts)}")
     p.add_argument("--save", type=Path)

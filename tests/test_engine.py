@@ -7,6 +7,7 @@ import unittest
 import common
 import numpy as np
 import pggrid
+import pgprob
 from pggrid import case
 from pgweb import engine, study_pb2 as pb
 
@@ -105,6 +106,130 @@ class Engine(unittest.TestCase):
         g.reliability.initial_wear, g.reliability.wear_per_day, g.reliability.wear_sigma = 1, 0.5, 0.3
         s.targets.add(quantity=pb.GENERATOR_WEAR, element=1, threshold=3.5, when=pb.LAST_STEP)
         self.near(engine.run(s).joint, phi(-0.5 / 0.6))
+
+    def test_driver_distributions(self):
+        families = [(pb.LOGNORMAL, pgprob.Dist("lognormal", 1, 20, 0.5)), (pb.WEIBULL, pgprob.Dist("weibull", 0, 8, 2)), (pb.GAMMA, pgprob.Dist("gamma", 2, 3, 0.8)),
+                    (pb.GUMBEL, pgprob.Dist("gumbel", 5, 2)), (pb.EXTREME_VALUE, pgprob.Dist("gev", 5, 2, 0.2)), (pb.PARETO, pgprob.Dist("gpd", 1, 2, -0.3)), (pb.STUDENT, pgprob.Dist("student", 1, 2, 3))]
+        for family, d in families:
+            with self.subTest(d.family):
+                s = study(steps=3)
+                s.buses.add(id=1)
+                x = s.drivers.add(id=1, mean=4, daily_swing=3, peak_hour=2, reversion_hours=5)
+                x.distribution.family, x.distribution.location, x.distribution.scale, x.distribution.shape = family, d.location, d.scale, d.shape
+                s.targets.add(quantity=pb.DRIVER_VALUE, element=1, threshold=7 + float(d.quantile(0.97)), when=pb.LAST_STEP)
+                r = engine.run(s)
+                self.near(r.joint, 0.03)
+                np.testing.assert_allclose(r.outcomes[0].quantiles[4:37:4], 7 + d.quantile(np.arange(0.1, 0.95, 0.1)), atol=0.04 * float(d.quantile(0.9) - d.quantile(0.1)))
+
+    def test_empirical_driver_and_its_memory(self):
+        """Scores that remember: P(both steps above the median) = 1/4 + asin(b) / (2 pi), whatever the distribution."""
+        s = study(steps=2)
+        s.buses.add(id=1)
+        x = s.drivers.add(id=1, reversion_hours=2)
+        x.distribution.family = pb.EMPIRICAL
+        x.distribution.quantiles.extend([-1, 0, 5, 6, 100])
+        s.targets.add(quantity=pb.DRIVER_VALUE, element=1, threshold=5, when=pb.EVERY_STEP)
+        r = engine.run(s)
+        self.near(r.joint, 0.25 + math.asin(math.exp(-0.5)) / (2 * math.pi))
+        self.assertGreaterEqual(r.outcomes[0].quantiles[0], -1)
+        s.drivers[0].distribution.quantiles.append(50)
+        with self.assertRaisesRegex(engine.EngineError, "ascend"):
+            engine.run(s)
+
+    def test_observed_value_of_a_shaped_driver(self):
+        s = study(steps=1)
+        s.buses.add(id=1)
+        wind = pgprob.Dist("weibull", 0, 8, 2)
+        for i, observed in ((1, [12.0]), (2, [])):
+            x = s.drivers.add(id=i, observed=observed)
+            x.distribution.family, x.distribution.scale, x.distribution.shape = pb.WEIBULL, 8, 2
+        s.correlations.add(a=1, b=2, rho=0.8)
+        s.targets.add(quantity=pb.DRIVER_VALUE, element=2, threshold=10)
+        r = engine.run(s)
+        self.assertEqual(r.drivers[0].mean[0], 12)
+        self.near(r.joint, phi((0.8 * float(wind.score(12)) - float(wind.score(10))) / 0.6))
+
+    def test_wear_limit_and_uncertain_rate(self):
+        """Worn out when a path first passes the limit. With small steps this nears the first-passage formula."""
+        s = study(100_000, steps=400, hours=0.6)
+        s.buses.add(id=1)
+        g = s.generators.add(id=1, bus=1, capacity_mw=1)
+        q = g.reliability
+        q.wear_per_day, q.wear_sigma, q.wear_per_day_error, q.wear_limit = 0.2, 0.3, 0.06, 2
+        s.targets.add(quantity=pb.GENERATOR_OUT, element=1, threshold=1, when=pb.LAST_STEP)
+        # A path seen only every dt passes a limit that is 0.5826 sigma sqrt(dt) higher (Broadie, Glasserman and Kou).
+        seen = 2 + 0.5826 * 0.3 * math.sqrt(0.6 / 24)
+        self.near(engine.run(s).joint, pgprob.first_passage(seen, 0.2, 0.3, [10], 0.06)[0])
+        q.wear_process = pb.GAMMA_PROCESS
+        q.wear_per_day_error = 0
+        self.near(engine.run(s).joint, pgprob.first_passage(2, 0.2, 0.3, [10], process="gamma")[0])
+        q.wear_per_day_error = 0.06  # the normal rate is cut at 0, which hardly matters at 3.3 standard errors
+        self.near(engine.run(s).joint, pgprob.first_passage(2, 0.2, 0.3, [10], 0.06, "gamma")[0], 5.5)
+
+    def test_repair_renews_a_worn_part(self):
+        s = study(50_000, steps=60, hours=1)
+        s.buses.add(id=1)
+        q = s.generators.add(id=1, bus=1, capacity_mw=1).reliability
+        q.wear_per_day, q.wear_limit, q.repair_hours = 24, 10, 5  # one unit of wear an hour
+        s.targets.add(quantity=pb.GENERATOR_WEAR, element=1, threshold=0.5, comparison=pb.AT_MOST)
+        r = engine.run(s)
+        # Out at hour 10; renewed in each later step with 1 - exp(-1/5).
+        self.near(r.joint, 1 - math.exp(-50 / 5), 1e9)
+        np.testing.assert_allclose(r.joint_by_step[9:14], [0, *(math.exp(-k / 5) * (1 - math.exp(-0.2)) for k in range(4))], atol=0.01)
+
+    def test_range_of_outcomes(self):
+        s = study(steps=2)
+        s.buses.add(id=1)
+        s.drivers.add(id=1, sigma=1)
+        kinds = [(pb.AT_LEAST, pb.ANY_STEP, 1 - phi(1) ** 2), (pb.AT_LEAST, pb.EVERY_STEP, phi(-1) ** 2), (pb.AT_MOST, pb.ANY_STEP, 1 - phi(-1) ** 2), (pb.AT_MOST, pb.EVERY_STEP, phi(1) ** 2),
+                 (pb.BETWEEN, pb.ANY_STEP, 1 - (1 - phi(2) + phi(1)) ** 2), (pb.BETWEEN, pb.EVERY_STEP, (phi(2) - phi(1)) ** 2), (pb.BETWEEN, pb.LAST_STEP, phi(2) - phi(1))]
+        for comparison, when, _ in kinds:
+            s.targets.add(quantity=pb.DRIVER_VALUE, element=1, threshold=1, upper=2, comparison=comparison, when=when)
+        r = engine.run(s)
+        for (comparison, when, exact), estimate, o in zip(kinds, r.targets, r.outcomes):
+            self.near(estimate, exact)
+            v = np.array(o.quantiles)  # the share of deciding values on the right side is the probability
+            inside = (v >= 1) & (v <= 2) if comparison == pb.BETWEEN else v >= 1 if comparison == pb.AT_LEAST else v <= 1
+            self.assertLess(abs(inside.mean() - exact), 0.03)
+            np.testing.assert_allclose([o.low, o.middle, o.high], [[-1.645] * 2, [0] * 2, [1.645] * 2], atol=0.12)
+        s.targets[4].upper = 0.5
+        with self.assertRaisesRegex(engine.EngineError, "Target 5: the lower threshold is above"):
+            engine.run(s)
+
+    def test_response_to_drivers(self):
+        """Success = 3 a + b > 2 with a, b standard normal; c is noise that does not matter."""
+        s = study(100_000)
+        s.buses.add(id=1)
+        for i in (1, 2, 3):
+            s.drivers.add(id=i, sigma=1)
+        g = s.generators.add(id=1, bus=1, capacity_mw=100)
+        g.capacity_effects.add(driver=1, coefficient=0.03)
+        g.capacity_effects.add(driver=2, coefficient=0.01)
+        s.loads.add(id=1, bus=1, demand_mw=102)
+        s.targets.add(quantity=pb.UNSERVED_MW, threshold=0, comparison=pb.AT_MOST)
+        r = engine.run(s)
+        p = phi(-2 / math.sqrt(10))
+        self.near(r.joint, p)
+        self.assertEqual([x.driver for x in r.responses[:2]], [1, 2])
+        z, w = np.polynomial.hermite_e.hermegauss(80)
+        w = w / w.sum()
+        for x, (own, other) in zip(r.responses, ((3, 1), (1, 3))):
+            curve = np.array([phi((own * v - 2) / other) for v in z])
+            self.assertLess(abs(x.share - (w @ (curve - p) ** 2) / (p * (1 - p))), 0.02)
+            np.testing.assert_allclose(x.probability, [phi((own * v - 2) / other) for v in x.value], atol=0.05)
+        self.assertLess(r.responses[2].share, 0.005)
+
+    def test_importance_of_components(self):
+        s = study(400_000)
+        s.buses.add(id=1)
+        for i, rate in enumerate((2000, 4000), 1):
+            s.generators.add(id=i, bus=1, capacity_mw=50).reliability.failures_per_year = rate
+        s.loads.add(id=1, bus=1, demand_mw=50)
+        s.targets.add(quantity=pb.UNSERVED_MW, threshold=1)  # both out
+        r = engine.run(s)
+        a, b = (1 - math.exp(-x / 8760) for x in (2000, 4000))
+        self.near(r.joint, a * b)
+        np.testing.assert_allclose([g.joint_if_out for g in r.generators], [b, a], rtol=0.03)
 
     def test_flows_match_numpy(self):
         s = common.nine_bus()

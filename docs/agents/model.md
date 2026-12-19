@@ -96,7 +96,7 @@ This gives the state at the end of the step and hides any failure-and-repair ins
 λ_i = λ0_i(age) · exp( β_N·x + β_X·y + β_NX·(x⊗y) + β_D D_i + θ_i ) + excitation_i
 ```
 
-**Degradation.** Wiener drift (may recover) for heat rate, gamma increments (monotone) for wear, and the C57.91 aging integral driven by the simulated hot spot for transformers. Maintenance resets only the recoverable part.
+**Degradation.** Wiener drift (may recover) for heat rate, gamma increments (monotone) for wear, and the C57.91 aging integral driven by the simulated hot spot for transformers. Maintenance resets only the recoverable part. Built in [`pg-prob`](../../libs/pg-prob/README.md), except the thermal integral; there, a repair resets all wear.
 
 ## Hamiltonian layer
 

@@ -6,7 +6,7 @@ Start here before working on this repository.
 
 **Scope:** the United States for now, modelled by interconnection. Canada is deferred.
 
-**Status (2026-12-19):** the math library [`pg-math`](../../libs/pg-math/README.md), the network kernels [`pg-grid`](../../libs/pg-grid/README.md), the Monte Carlo engine [`pg-mc`](../../libs/pg-mc/README.md), the [grid editor and server](../../python/pgweb/README.md) and the [machine-learning database](../../python/pgdb/README.md) are built and tested on the desktop. AVX-512 code has not run on real hardware. Other modules are still plans. No tool in templib has been built or run; tests read its MATPOWER case files when they are present.
+**Status (2026-12-19):** the math library [`pg-math`](../../libs/pg-math/README.md), the network kernels [`pg-grid`](../../libs/pg-grid/README.md), the probability models [`pg-prob`](../../libs/pg-prob/README.md), the Monte Carlo engine [`pg-mc`](../../libs/pg-mc/README.md), the [grid editor and server](../../python/pgweb/README.md) and the [machine-learning database](../../python/pgdb/README.md) are built and tested on the desktop. AVX-512 code has not run on real hardware. Other modules are still plans. No tool in templib has been built or run; tests read its MATPOWER case files when they are present.
 
 ## Read in this order
 
@@ -20,6 +20,8 @@ Start here before working on this repository.
 | [libs/pg-math](../../libs/pg-math/README.md) | Math library: contents, accuracy, speed, limits, how to add a kernel |
 | [libs/pg-grid](../../libs/pg-grid/README.md) | Network kernels: power flow, outages, dispatch, stability, ratings, adequacy |
 | [python/pggrid](../../python/pggrid/README.md) | The same from Python, and import of MATPOWER cases |
+| [libs/pg-prob](../../libs/pg-prob/README.md) | Distributions, time-series fits, degradation, first passage |
+| [python/pgprob](../../python/pgprob/README.md) | The same from Python and the command line, with fleets, rare events and intervals |
 | [libs/pg-mc](../../libs/pg-mc/README.md) | Engine: what a step simulates, limits |
 | [python/pgweb](../../python/pgweb/README.md) | Editor, Python server and protobuf schema |
 | [python/pgdb](../../python/pgdb/README.md) | Database for machine learning, and the fitted trip model |

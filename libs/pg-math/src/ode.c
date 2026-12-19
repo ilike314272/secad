@@ -5,8 +5,8 @@
 #include <math.h>
 #include <string.h>
 
-int pgm_dopri5(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0, double t1, double h0, double rtol,
-               double atol, size_t max_steps, double *y, double *reached) {
+int pgm_dopri5_resume(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0, double t1, double *h, double rtol,
+                      double atol, size_t max_steps, double *y, double *reached) {
     static const double C[7] = {0, 1.0 / 5, 3.0 / 10, 4.0 / 5, 8.0 / 9, 1, 1};
     static const double A[7][6] = {
         {0}, {1.0 / 5}, {3.0 / 40, 9.0 / 40}, {44.0 / 45, -56.0 / 15, 32.0 / 9},
@@ -15,14 +15,15 @@ int pgm_dopri5(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0,
         {35.0 / 384, 0, 500.0 / 1113, 125.0 / 192, -2187.0 / 6784, 11.0 / 84}};
     static const double E[7] = {71.0 / 57600, 0, -71.0 / 16695, 71.0 / 1920, -17253.0 / 339200, 22.0 / 525, -1.0 / 40};
     const pgm_table *kt = pgm_kernels();
-    if (!(h0 > 0) || !(t1 > t0) || !(rtol >= 0) || !(atol > 0)) return PGM_ERR_ARG;
+    if (!(t1 > t0) || !(rtol >= 0) || !(atol > 0)) return PGM_ERR_ARG;
+    for (size_t l = 0; l < lanes; ++l) if (!(h[l] > 0)) return PGM_ERR_ARG;
     if (lanes == 0 || nvar == 0) return PGM_OK;
     const size_t size = nvar * lanes;
-    double *work = pgm_alloc((8 * size + 5 * lanes) * sizeof(double));
+    double *work = pgm_alloc((8 * size + 4 * lanes) * sizeof(double));
     if (!work) return PGM_ERR_MEMORY;
-    double *k[7], *ynew = work + 7 * size, *t = ynew + size, *h = t + lanes, *step = h + lanes, *ts = step + lanes, *err = ts + lanes;
+    double *k[7], *ynew = work + 7 * size, *t = ynew + size, *step = t + lanes, *ts = step + lanes, *err = ts + lanes;
     for (int i = 0; i < 7; ++i) k[i] = work + (size_t)i * size;
-    for (size_t l = 0; l < lanes; ++l) { t[l] = t0; h[l] = h0; }
+    for (size_t l = 0; l < lanes; ++l) t[l] = t0;
     int status = f(ctx, lanes, t, y, k[0]) ? PGM_ERR_CALLBACK : PGM_ERR_STEPS;
     for (size_t n = 0; n < max_steps && status == PGM_ERR_STEPS; ++n) {
         for (size_t l = 0; l < lanes; ++l) step[l] = h[l] < t1 - t[l] ? h[l] : t1 - t[l];  /* 0 once finished */
@@ -32,28 +33,37 @@ int pgm_dopri5(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0,
             if (f(ctx, lanes, ts, ynew, k[s])) { status = PGM_ERR_CALLBACK; goto done; }
         }
         kt->drk_error(nvar, lanes, 7, E, (const double *const *)k, step, y, ynew, rtol, atol, err);
+        kt->drk_accept(nvar, lanes, err, ynew, y);
+        kt->drk_accept(nvar, lanes, err, k[6], k[0]);  /* the last stage is the next first stage */
         size_t left = 0;
         for (size_t l = 0; l < lanes; ++l) {
-            if (err[l] <= 1) {
-                t[l] = h[l] < t1 - t[l] ? t[l] + step[l] : t1;
-                for (size_t v = 0; v < nvar; ++v) {
-                    y[v * lanes + l] = ynew[v * lanes + l];
-                    k[0][v * lanes + l] = k[6][v * lanes + l];  /* last stage is the next first stage */
-                }
-            }
+            if (err[l] <= 1) t[l] = h[l] < t1 - t[l] ? t[l] + step[l] : t1;
             left += t[l] < t1;
             ts[l] = err[l] > 1e-10 ? err[l] : 1e-10;
         }
-        if (!left) { status = PGM_OK; break; }
         kt->dpow1(lanes, ts, -0.2, ts);
         for (size_t l = 0; l < lanes; ++l) {
             const double g = 0.9 * ts[l];
-            if (step[l] > 0) h[l] = step[l] * (g < 0.2 ? 0.2 : g > 5 ? 5 : g);
+            const double next = step[l] * (g < 0.2 ? 0.2 : g > 5 ? 5 : g);
+            /* An accepted step that was cut short at t1 says nothing against the longer one planned. */
+            if (step[l] > 0 && (err[l] > 1 || step[l] == h[l] || next > h[l])) h[l] = next;
         }
+        if (!left) status = PGM_OK;
     }
 done:
     if (reached) memcpy(reached, t, lanes * sizeof(double));
     pgm_free(work);
+    return status;
+}
+
+int pgm_dopri5(pgm_ode_batch f, void *ctx, size_t nvar, size_t lanes, double t0, double t1, double h0, double rtol,
+               double atol, size_t max_steps, double *y, double *reached) {
+    if (!(h0 > 0)) return PGM_ERR_ARG;
+    double *h = pgm_alloc((lanes ? lanes : 1) * sizeof(double));
+    if (!h) return PGM_ERR_MEMORY;
+    for (size_t l = 0; l < lanes; ++l) h[l] = h0;
+    const int status = pgm_dopri5_resume(f, ctx, nvar, lanes, t0, t1, h, rtol, atol, max_steps, y, reached);
+    pgm_free(h);
     return status;
 }
 

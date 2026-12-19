@@ -28,7 +28,7 @@ units, rates = case.rts79_units()
 lole, eue, hourly = pg.adequacy(units, rates, case.rts79_daily_peaks())
 ```
 
-`capacity_credit` gives the load a wind, solar or storage profile can carry (ELCC). `frequency` gives the lowest frequency after losing generation, with governors and load shedding.
+`ac_flow_many` solves many variants of one case, with other loads, generation or outages, eight at a time. `capacity_credit` gives the load a wind, solar or storage profile can carry (ELCC). `frequency` gives the lowest frequency after losing generation, with governors and load shedding.
 
 ## Case files
 

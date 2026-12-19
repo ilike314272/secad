@@ -21,11 +21,11 @@ libs/
   pg-math      BUILT: vector math, Philox, linear algebra, ODE steps, bit sets, losses
   pg-exo       OU, jump diffusion, regimes, spatial correlation
   pg-markov    two-state, multi-state, semi-Markov age, Hawkes excitation
-  pg-degrade   Wiener, gamma, thermal aging
+  pg-prob      BUILT: distributions, series fits, Wiener and gamma wear, first passage (was pg-degrade)
   pg-grid      BUILT: sparse LU, DC, PTDF/LODF, islanding, AC, dispatch; also swings, energy function, ratings, adequacy
   pg-dyn       detailed machine and inverter models; the classical model is in pg-grid
   pg-limit     limit states as signed margins, structure functions
-  pg-mc        BUILT: study engine with drivers, outages, wear, DC or AC flow, cascades, importance sampling
+  pg-mc        BUILT: study engine with drivers of any distribution, outages, wear, DC or AC flow, cascades, importance sampling
   pg-io        artifacts, manifests, tiles
 apps/
   pg-cache     desktop: builds cache artifacts
@@ -33,6 +33,7 @@ apps/
   web          BUILT: WebGL grid editor; the replay viewer is still a plan
 python/
   pggrid       BUILT: network analysis from Python, MATPOWER case import
+  pgprob       BUILT: fits drivers, wear and failures to data; rare events, sensitivity, intervals
   pgfit        fitting and data preparation, writes artifacts
   pgweb        BUILT: web server without a framework, engine binding
   pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model
@@ -50,13 +51,13 @@ The first `pg-mc` contains simple versions of the process models itself. They mo
 flowchart TD
   math[pg-math] --> exo[pg-exo]
   math --> markov[pg-markov]
-  math --> degrade[pg-degrade]
+  math --> prob[pg-prob]
   math --> grid[pg-grid]
   grid --> dyn[pg-dyn]
   dyn --> limit[pg-limit]
   exo --> mc[pg-mc]
   markov --> mc
-  degrade --> mc
+  prob --> mc
   limit --> mc
   io[pg-io] --> mc
   mc --> cache[pg-cache]
@@ -67,7 +68,7 @@ flowchart TD
   server -. files or HTTP .-> web
 ```
 
-1. Dependencies point one way. `pg-exo`, `pg-markov`, `pg-degrade` and `pg-grid` never include each other; `pg-mc` joins them.
+1. Dependencies point one way. `pg-exo`, `pg-markov`, `pg-prob` and `pg-grid` never include each other; `pg-mc` joins them.
 2. Libraries do no I/O, start no threads and own no global state. They work on caller-owned blocks. Only `pg-mc` schedules and only `pg-io` touches storage.
 3. `pg-web` sees tiles and the WebAssembly interface, never engine internals.
 4. A process model, limit state or estimator can be added without editing `pg-mc`, through the interfaces below.
@@ -159,7 +160,7 @@ sequenceDiagram
 | # | Deliverable | Done when |
 | --- | --- | --- |
 | 1 | `pg-math` | AVX2 and scalar match: **done**. AVX-512 checked on an EPYC instance: open |
-| 2 | `pg-exo`, `pg-markov`, `pg-degrade`, estimators | Closed-form checks pass; exact `2^n` comparison passes |
+| 2 | `pg-exo`, `pg-markov`, `pg-prob`, estimators | `pg-prob`: **done**, checked against closed forms and SciPy. The rest is still inside `pg-mc` |
 | 3 | `pg-grid` DC, LODF, islanding | Matches a full re-solve: **done** on `case118` and `case300` |
 | 4 | `pg-io`, `pg-cache`, `pg-run` | Artifact built on the desktop runs unchanged on EPYC |
 | 5 | Cascades, rare events | Tested on `case39` and `case_ACTIVSg2000`, which have line ratings (`case118` has none). Splitting agrees with brute force; random audit of unflagged scenarios reported |

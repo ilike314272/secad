@@ -19,11 +19,11 @@ function say(message) {
   clearTimeout(quiet);
   quiet = setTimeout(() => { $("message").hidden = true; }, 7000);
 }
-const attempt = (f) => async (...a) => { try { await f(...a); } catch (e) { say(e instanceof TypeError ? "The server cannot be reached." : e.message); } };
+const attempt = (f) => async (...a) => { try { await f(...a); } catch (e) { say(e.message); } };
 
 // --- drawing --------------------------------------------------------------------------------------
 const actions = {
-  say, result: null, ranStudy: null, stale: false, mode: "loading",
+  say, api, result: null, ranStudy: null, stale: false, mode: "loading",
   focus(key) {
     doc.select([key]);
     const [kind, id] = key.split(":"), at = kind === "branch" ? shape.branches.find((b) => b.id === +id) : doc.get(key);
@@ -241,7 +241,7 @@ function zoom(factor) { const r = canvas.getBoundingClientRect(); view.zoomAt(r.
 
 // --- files ----------------------------------------------------------------------------------------------
 async function api(method, path, body, signal) {
-  const r = await fetch(path, { method, body, signal, headers: body ? { "Content-Type": PROTOBUF } : {} });
+  const r = await fetch(path, { method, body, signal, headers: body ? { "Content-Type": PROTOBUF } : {} }).catch((e) => { throw e instanceof TypeError ? new Error("The server cannot be reached.") : e; });
   if (!r.ok) throw new Error(await r.text() || `The server answered ${r.status}`);
   return new Uint8Array(await r.arrayBuffer());
 }

@@ -8,6 +8,7 @@
   --edge: light-dark(#cdd4db, #313a44);
   --accent: light-dark(#0a5cff, #6fa1ff);
   --on-accent: light-dark(#ffffff, #0b1220);
+  --second: light-dark(#f47230, #e76624);
   --danger: light-dark(#b3202a, #ff8d8d);
   /* Loading: quiet, then amber, then red. Line width grows with it, so colour is not the only cue. */
   --low: light-dark(#7d8b99, #7d8b99);
@@ -81,9 +82,23 @@ summary { padding: 4px 0; cursor: pointer; font-weight: 600; }
 .answer { font-size: 44px; font-weight: 700; line-height: 1; }
 .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
 .bar i { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--p), var(--edge) 0); }
-svg .area { fill: var(--accent); opacity: 0.15; }
-svg .curve { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-svg .cursor { stroke: var(--soft); }
+.plot { display: grid; gap: 2px; }
+.chart { display: block; width: 100%; }
+.chart text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .over { fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 3; }
+.chart .rule { stroke: var(--edge); }
+.chart .mark { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .area { fill: var(--accent); opacity: 0.14; }
+.chart .column { fill: var(--accent); }
+.chart .curve { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .second { stroke: var(--second); }
+.chart .cursor { stroke: var(--ink); }
+.read { min-height: 2.9em; }
+.key { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: 13px; }
+.key i { width: 14px; height: 10px; border-radius: 2px; background: var(--accent); }
+.key .dash { height: 2px; margin-left: 8px; }
+.key .second { background: var(--second); }
+.stack { display: grid; gap: 8px; margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 th, td { padding: 4px 0 4px 8px; border-bottom: 1px solid var(--edge); text-align: right; }
 th:first-child, td:first-child { padding-left: 0; text-align: left; }

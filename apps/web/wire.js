@@ -101,7 +101,7 @@ export function decode(type, bytes, into = create(type)) {
       if (packed) {
         if (n % 8) throw new Error("The file is damaged");
         for (let i = 0; i < n; i += 8) into[name].push(view.getFloat64(p - n + i, true));
-      } else if (kind === "string") into[name] = utf8.decode(part);
+      } else if (kind === "string") { if (repeated) into[name].push(utf8.decode(part)); else into[name] = utf8.decode(part); }
       else if (repeated) into[name].push(decode(kind, part));
       else decode(kind, part, into[name]);
     }

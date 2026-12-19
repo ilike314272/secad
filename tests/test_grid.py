@@ -119,6 +119,37 @@ class Steady(unittest.TestCase):
         np.testing.assert_allclose(made[low], qmax[low], atol=1e-3)  # below its setpoint only for want of reactive power
         np.testing.assert_allclose(made[high], qmin[high], atol=1e-3)
 
+    def test_many_variants_equal_single_solutions(self):
+        rng = np.random.default_rng(4)
+        for c in [case.nine_bus()] + [load(n) for n in ("case39", "case118", "case_RTS_GMLC") if common.case_file(n)]:
+            n = 60
+            scale = rng.uniform(0.6, 1.2, (n, 1))
+            pd, qd, made = c.pd * scale * rng.uniform(0.9, 1.1, (n, len(c.pd))), c.qd * scale, c.pg * scale
+            branch_on, gen_on = np.tile(c.branch_on, (n, 1)), np.tile(c.gen_on, (n, 1))
+            for i in range(0, n, 2):  # half of the variants have outages; some split the network
+                branch_on[i, rng.choice(len(c.x), 1 + i % 4, replace=False)] = 0
+                gen_on[i, rng.integers(len(c.pg))] = 0
+            vm, va, steps = pg.ac_flow_many(c, pd, qd, made, gen_on, branch_on)
+            solved = 0
+            for i in range(n):
+                one = c.replace(pd=pd[i], qd=qd[i], pg=made[i], gen_on=gen_on[i], branch_on=branch_on[i], vm=np.ones(len(c.pd)), va=pg.dc_flow(c)[0])
+                try:
+                    f = pg.ac_flow(one, enforce_q=True)
+                except pg.GridError:
+                    self.assertLess(steps[i], 0)
+                    self.assertTrue(np.isnan(vm[i]).all())
+                    continue
+                solved += 1
+                self.assertEqual(steps[i], f.iterations)
+                np.testing.assert_allclose(vm[i], f.vm, atol=1e-9)
+                np.testing.assert_allclose(vm[i] * np.exp(1j * va[i]), f.vm * np.exp(1j * f.va), atol=1e-8)
+            self.assertGreater(solved, n // 4)
+            order = rng.permutation(n)  # company does not matter
+            again = pg.ac_flow_many(c, pd[order], qd[order], made[order], gen_on[order], branch_on[order])
+            np.testing.assert_array_equal(again[0], vm[order])
+        with self.assertRaises(ValueError):
+            pg.ac_flow_many(c, pd[:, :-1])
+
     def test_islands_and_dead_buses(self):
         c = case.nine_bus()
         on = c.branch_on.copy()
