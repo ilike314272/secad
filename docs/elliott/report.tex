@@ -1,0 +1,402 @@
+% Winter Storm Elliott in Kentucky. See the end of this file for how to typeset it.
+% Numbers (\n...) and figure data in results/ come from python/pgdb/elliott.py.
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[letterpaper,top=26mm,bottom=24mm,left=29mm,right=29mm,headheight=15pt]{geometry}
+\usepackage{textcomp}
+\renewcommand{\rmdefault}{ppl}
+\linespread{1.07}
+\usepackage[scaled=0.92]{helvet}
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx,xcolor,titlesec,fancyhdr,enumitem,needspace,parskip}
+\usepackage{pgfplots,pgfplotstable}
+\usepgfplotslibrary{groupplots,fillbetween}
+\usetikzlibrary{calc}
+\usepackage[skins]{tcolorbox}
+\usepackage{hyperref}
+\pgfplotsset{compat=1.16}
+
+\definecolor{ink}{HTML}{16212E}
+\definecolor{soft}{HTML}{5B6673}
+\definecolor{hair}{HTML}{D8DEE4}
+\definecolor{paper}{HTML}{F4F7FA}
+\definecolor{night}{HTML}{10243D}
+\definecolor{blue}{HTML}{257DE0}
+\definecolor{orange}{HTML}{F47230}
+\definecolor{blueA}{HTML}{9CC4F2}
+\definecolor{blueB}{HTML}{5C9DE8}
+\definecolor{blueD}{HTML}{12406F}
+\hypersetup{colorlinks,allcolors=blueD,pdftitle={Winter Storm Elliott in Kentucky: a test of a joint-probability model},pdfauthor={us-ca-powergrid-ml},pdfsubject={Power system reliability}}
+
+\input{results/numbers}
+\pgfplotstableread[col sep=comma]{results/states.csv}\states
+
+\setlength{\parskip}{6pt plus 1pt}
+\setlist{itemsep=3pt,topsep=2pt,parsep=0pt,leftmargin=1.3em}
+\newcommand{\sans}{\fontfamily{phv}\selectfont}
+\titleformat{\section}{\sans\bfseries\Large\color{night}}{\thesection}{0.7em}{}
+\titlespacing*{\section}{0pt}{18pt plus 4pt minus 2pt}{5pt}
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyhead[L]{\sans\footnotesize\color{soft}Winter Storm Elliott in Kentucky}
+\fancyhead[R]{\sans\footnotesize\color{soft}\thepage}
+\makeatletter
+\renewcommand{\@makecaption}[2]{\vskip 7pt{\sans\footnotesize\raggedright\textbf{\color{night}#1.}\ \color{soft}#2\par}}
+\makeatother
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.7}\renewcommand{\textfraction}{0.05}\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{2}\setcounter{totalnumber}{3}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\MW}{\,MW}
+\newcommand{\C}{\,\textdegree C}
+\newcommand{\pc}{\,\%}
+\newcommand{\minus}{\textminus}
+\newcommand{\finding}[1]{\par\needspace{3\baselineskip}\noindent{\sans\bfseries\small\color{blueD}#1}\par\vspace{-3pt}}
+\newcommand{\tile}[3]{\begin{tcolorbox}[enhanced,colback=paper,colframe=paper,boxrule=0pt,arc=0pt,left=8pt,right=5pt,top=7pt,bottom=6pt,height=31mm,borderline west={2.2pt}{0pt}{#1}]{\sans\bfseries\fontsize{19}{21}\selectfont\color{night}#2\par}\vspace{3pt}{\sans\footnotesize\color{soft}\raggedright#3\par}\end{tcolorbox}}
+
+\pgfplotsset{
+  every axis/.append style={
+    axis line style={draw=hair,line width=0.6pt}, axis x line*=bottom, axis y line*=left, y axis line style={draw=none},
+    tick style={draw=none}, ymajorgrids, major grid style={draw=hair!70,line width=0.4pt},
+    ticklabel style={font=\sans\scriptsize,text=soft}, label style={font=\sans\scriptsize,text=soft},
+    title style={font=\sans\bfseries\scriptsize,text=ink,anchor=south west,at={(0,1.03)}},
+    scaled ticks=false, /pgf/number format/1000 sep={,}, /pgf/number format/assume math mode=true, clip mode=individual},
+  series/.style={line width=1.5pt,line join=round,line cap=round,mark=none},
+  seen/.style={only marks,mark=*,mark size=2.5pt,orange,mark options={draw=white,line width=0.6pt}},
+}
+\newcommand{\lab}[1]{{\sans\scriptsize#1}}
+
+\begin{document}
+\color{ink}
+\thispagestyle{empty}
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[night] (current page.north west) rectangle ($(current page.north east)+(0,-101mm)$);
+  \fill[blue] ($(current page.north west)+(0,-101mm)$) rectangle ($(current page.north east)+(0,-102.2mm)$);
+  \node[anchor=north west,text=white,text width=150mm,align=left,inner sep=0pt] at ($(current page.north west)+(29mm,-33mm)$) {%
+    {\sans\bfseries\small\color{blueA}CASE STUDY \ \textbullet\ \ 23 DECEMBER 2022\par}\vspace{11pt}
+    {\sans\bfseries\fontsize{32}{37}\selectfont Winter Storm Elliott\\[1pt]in Kentucky\par}\vspace{11pt}
+    {\sans\fontsize{11.5}{15.5}\selectfont\color{white!88!night}What a probability model that knew nothing of the storm would have said about it, where it went wrong, and by how much\par}};
+\end{tikzpicture}
+\vspace{77mm}
+
+{\sans\scriptsize\color{soft}The us-ca-powergrid-ml project \ \textbullet\ \ December 2026 \ \textbullet\ \ Analysis of public data, not reviewed by the companies or agencies named in it\par}
+\vspace{4pt}
+
+On the evening of 23 December 2022, Louisville Gas and Electric and Kentucky Utilities (LG\&E/KU) cut power to 54,637 customers in rotation, because their area had too little electricity~\cite{psc}. This project estimates the chance that a power system meets its conditions under stress. To test it, we fitted its models only to data from before December 2022, gave them the temperatures that came, and compared the answer with what happened.
+
+\vspace{2pt}
+\noindent\begin{minipage}[t]{0.242\linewidth}\tile{blue}{\nWeatherP\pc}{chance the model gave that the utility's own units would cover demand that day}\end{minipage}\hfill
+\begin{minipage}[t]{0.242\linewidth}\tile{orange}{\nPeakImports\MW}{missing at the peak, covered by imports until some of these were cut}\end{minipage}\hfill
+\begin{minipage}[t]{0.242\linewidth}\tile{blue}{1 in \nWinterYears}{winters with such cold, by the model. It came in \nWinterSeen\ of the \nWinterCount\ before}\end{minipage}\hfill
+\begin{minipage}[t]{0.242\linewidth}\tile{orange}{\nPeakTrips\ units}{tripped in the country that day. The model expected \nPeakTripsExpected, or \nPeakTripsLow\ to \nPeakTripsHigh}\end{minipage}
+
+\finding{The model was far too confident}
+For a day that cold, it gave a shortfall as large as the real one a chance of \nWeatherBeyond\pc. The cold itself was not the surprise.
+
+\finding{Three things explain nearly the whole gap}
+Demand was \nModelDemandGap\MW\ above the model's central value. Units worth \nLossTrimble\ and \nLossBrown\MW\ were already broken. And the storm took \nLossGas\MW\ of gas and \nLossCoal\MW\ of coal capacity, through a cause that hit many units at once and through partial losses. The model knows neither.
+
+\finding{With the reported losses put in, the same model agrees with events}
+Its answer falls from \nWeatherP\pc\ to \nKnownP\pc, then \nGasP\pc\ and finally \nCoalP\pc. The arithmetic holds. The list of ways to fail is incomplete.
+
+\newpage
+\section{What happened}
+
+Temperatures in Louisville fell from the mid-40s \textdegree F at 4 p.m.\ on 22 December to below zero by 4 a.m.~\cite{psc}. Across Kentucky, the median daily low was \minus\nStormLow\C. Through the morning of the 23rd, the area's own units and its usual imports kept up with demand. After noon the units lost more than 1,200\MW, while demand stayed high (\autoref{fig:hours}).
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=70mm,xmin=-12,xmax=36,ymin=3500,ymax=8200,xtick={-12,-6,0,6,12,18,24,30,36},xticklabels={noon,6 p.m.,midnight,6 a.m.,noon,6 p.m.,midnight,6 a.m.,noon},ytick={4000,5000,6000,7000,8000},title={MW, 22 to 24 December 2022, Eastern time}]
+  \fill[orange!15] (axis cs:17.97,3500) rectangle (axis cs:22.17,7850);
+  \node[anchor=south] at (axis cs:20.07,7840) {\lab{rotating outages}};
+  \addplot[name path=D,series,orange] table[col sep=comma,x=mid,y=demand] {results/hours.csv};
+  \addplot[name path=G,series,blue] table[col sep=comma,x=mid,y=generation] {results/hours.csv};
+  \addplot[blueA,opacity=0.25] fill between[of=G and D];
+  \addplot[series,line width=1pt,soft,dashed] table[col sep=comma,x=mid,y=forecast] {results/hours.csv};
+  \node[anchor=south east] at (axis cs:8,7130) {\lab{demand}};
+  \node[anchor=north west] at (axis cs:10.6,5560) {\lab{own generation}};
+  \node[anchor=north west,text=soft] at (axis cs:3.4,4760) {\lab{day-ahead forecast}};
+  \node at (axis cs:15.6,6750) {\lab{imports}};
+\end{axis}
+\end{tikzpicture}
+\caption{Demand, forecast and own generation in the LG\&E/KU balancing area. Neighbors covered the shaded gap. Demand peaked at \nPeakDemand\MW\ in the hour to 6 p.m., \nForecastMiss\MW\ above the highest value forecast for the day. Data: EIA-930~\cite{eia930}; outage period from~\cite{psc}.}
+\label{fig:hours}
+\end{figure}
+
+\begin{table}[ht]
+\footnotesize\sans
+\begin{tabularx}{\linewidth}{@{}>{\bfseries\color{blueD}}l X@{}}
+\toprule
+\color{ink}23 December & \textbf{Event} \\
+\midrule
+About 11 a.m. & Gas pressure at Cane Run and Trimble County falls below the contract minimum. A valve at a compressor station of the Texas Gas pipeline had frozen. \\
+By 1:08 p.m. & The gas units there start to lose output. \\
+By 1:36 p.m. & LG\&E/KU declare the highest level of energy emergency (EEA 3). It later eases for a while. \\
+Afternoon & Trimble County 2 loses 269\MW\ to a frozen boiler feed pump. \\
+4:13 p.m. & Mill Creek 4 loses 120\MW\ to frozen coal. \\
+4:29 p.m. & PJM, short of power itself, cuts a 400\MW\ delivery. TVA steps in with 400\MW. \\
+5:18 p.m. & LG\&E/KU return to EEA 3, as does TVA. By 6 p.m.\ TVA can no longer spare its 400\MW. \\
+5:58 p.m. & Rotating outages begin. They last 4 hours and 12 minutes and reach 317\MW\ at most. The average customer affected is without power for 59 minutes. \\
+\bottomrule
+\end{tabularx}
+\caption{The day, as set out by the Kentucky Public Service Commission~\cite{psc}.}
+\label{tab:day}
+\end{table}
+
+The Commission found no willful violation. It judged that load shedding would likely have been avoided without any one of three things: the frozen valve, the two frozen coal units, or the cut in purchases~\cite{psc}. \autoref{fig:units} shows the first two in the hourly output that plants report to the EPA.
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=4 by 1,horizontal sep=6mm,yticklabels at=edge left},width=0.302\linewidth,height=44mm,xmin=0,xmax=36,ymin=0,ymax=105,xtick={0,12,24,36},xticklabels={0,12,24,36},ytick={0,50,100}]
+  \nextgroupplot[title={Cane Run 7, gas}]
+    \addplot[series,blue] table[col sep=comma,x=hour,y=cane]{results/units.csv}; \draw[orange,line width=0.9pt] (axis cs:17.97,0)--(axis cs:17.97,105);
+  \nextgroupplot[title={Trimble County, gas}]
+    \addplot[series,blue] table[col sep=comma,x=hour,y=trimblegas]{results/units.csv}; \draw[orange,line width=0.9pt] (axis cs:17.97,0)--(axis cs:17.97,105);
+  \nextgroupplot[title={Trimble County 2, coal}]
+    \addplot[series,blue] table[col sep=comma,x=hour,y=trimblecoal]{results/units.csv}; \draw[orange,line width=0.9pt] (axis cs:17.97,0)--(axis cs:17.97,105);
+  \nextgroupplot[title={Mill Creek 4, coal}]
+    \addplot[series,blue] table[col sep=comma,x=hour,y=millfour]{results/units.csv}; \draw[orange,line width=0.9pt] (axis cs:17.97,0)--(axis cs:17.97,105);
+\end{groupplot}
+\end{tikzpicture}
+\caption{Gross output as a percentage of each plant's highest hour from noon on 22 December to midnight on 24 December. The horizontal axis counts hours from midnight on 23 December, Eastern time. The orange line marks the start of rotating outages. Data: EPA CEMS~\cite{cems}.}
+\label{fig:units}
+\end{figure}
+
+\section{The question and the model}
+
+The project splits the chance of getting through a stressful period into two parts:
+\[
+  \underbrace{P(X,Y)}_{\text{stress comes and the system copes}}
+  \;=\; \underbrace{P(X\mid Y)}_{\text{it copes, given the stress}}\;\times\;
+  \underbrace{P(Y)}_{\text{the stress comes}} .
+\]
+Here the stress $Y$ is the cold, and $X$ means that \emph{the utility's own units cover the highest demand of the day}. This is stricter than keeping the lights on, because imports do not count. By that measure the day was a failure: own units gave \nPeakGeneration\MW\ at the peak, against \nPeakDemand\MW\ of demand.
+
+\begin{table}[ht]
+\footnotesize\sans
+\begin{tabularx}{\linewidth}{@{}>{\bfseries}l X >{\raggedright\arraybackslash}p{37mm}@{}}
+\toprule
+Part & \textbf{Model} & \textbf{Fitted to} \\
+\midrule
+Daily low & Yearly cycle plus a process that switches between three weather regimes & \nTrainDays\ days from 1995 \\
+Trips of units & Rate depends on the state, the season, the day's low, the unit's record, and a random factor shared by all units of a state & \nTrainTrips\ trips on \nStateDays\ state-days from 2015 \\
+Repairs & \nOutage\ hours on average, with outages over two weeks counted as two weeks & The outages after Kentucky trips \\
+Demand & Rises with each degree of cold, faster in deep cold, plus a random part & Winter days from 2015 \\
+Fleet & \nUnits\ units with \nInstalled\MW\ in winter & December 2022 \\
+\bottomrule
+\end{tabularx}
+\caption{The model, refitted to nothing later than 30 November 2022. Trips are inferred from hourly output: a unit that had run for a day and then stopped.}
+\label{tab:model}
+\end{table}
+
+Everything uncertain is drawn at random, 200,000 times. Ranges in this report are 90\pc\ credible ranges. They show what limited data leave open about the model's own numbers. They do not cover mistakes in the form of the model, and this study is about such mistakes.
+
+\section{How unusual was the cold?}
+
+Not very. The model gives a chance of \nWinterChance\pc\ per winter (\nWinterLow\ to \nWinterHigh\pc) that the state's daily low reaches \minus\nStormLow\C\ or less, about one winter in \nWinterYears. That had happened in \nWinterSeen\ of the \nWinterCount\ winters before, those ending in 1996 and 2015 (\autoref{fig:winters}). At milder thresholds, around \minus17\C, the model expects more cold than the record shows, though \nWinterCount\ winters are too few to be sure.
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=60mm,xmin=-28,xmax=-10,ymin=0,ymax=100,xtick={-28,-25,-22,-19,-16,-13,-10},ytick={0,25,50,75,100},yticklabel={\pgfmathprintnumber{\tick}\,\%},xlabel={Lowest daily low of the winter, \textdegree C},title={Share of winters at least this cold}]
+  \addplot[name path=lo,draw=none,forget plot] table[col sep=comma,x=low,y=lo]{results/winters.csv};
+  \addplot[name path=hi,draw=none,forget plot] table[col sep=comma,x=low,y=hi]{results/winters.csv};
+  \addplot[blue,opacity=0.22,forget plot] fill between[of=lo and hi];
+  \draw[soft,dashed,line width=0.7pt] (axis cs:-20.6,0)--(axis cs:-20.6,58);
+  \node[anchor=south] at (axis cs:-20.6,58) {\lab{Elliott, \minus20.6\C}};
+  \addplot[series,blue] table[col sep=comma,x=low,y=p]{results/winters.csv};
+  \addplot[seen] table[col sep=comma,x=low,y=seen]{results/winters.csv};
+  \node[anchor=east] at (axis cs:-15.5,68) {\lab{model}};
+  \node[anchor=west] at (axis cs:-15.6,40) {\lab{the \nWinterCount\ winters to 2022}};
+\end{axis}
+\end{tikzpicture}
+\caption{The cold of Elliott, as the model saw it beforehand. Blue: model with 90\pc\ range. Orange: share of past winters, December to February. Data: NOAA GHCN-Daily~\cite{noaa}, median of Kentucky's stations.}
+\label{fig:winters}
+\end{figure}
+
+For the eight days from 20 to 27 December alone, the chance is \nWeekStress\pc. So $P(Y)$ is not where the model failed. Cold like this has to be planned for.
+
+\section{Would the units have coped?}
+
+We now give the model the real daily lows up to 23 December and ask for $P(X\mid Y)$ on that day. Then we remove, one step at a time, the capacity that was reported lost (\autoref{tab:stages}).
+
+\begin{table}[ht]
+\footnotesize\sans
+\begin{tabularx}{\linewidth}{@{}X r r@{\hspace{4pt}}l r@{}}
+\toprule
+\textbf{What the model is told} & \textbf{Capacity} & \multicolumn{2}{c}{\textbf{Own units enough}} & \textbf{With \nUsualImports\MW\ imports} \\
+\midrule
+1\ \ Only the temperatures & \nWeatherCapacity\MW & \textbf{\nWeatherP\pc} & \color{soft}(\nWeatherLow--\nWeatherHigh) & \nWeatherUsual\pc \\
+2\ \ Also the units already broken & \nKnownCapacity\MW & \textbf{\nKnownP\pc} & \color{soft}(\nKnownLow--\nKnownHigh) & \nKnownUsual\pc \\
+3\ \ Also the loss of gas pressure & \nGasCapacity\MW & \textbf{\nGasP\pc} & \color{soft}(\nGasLow--\nGasHigh) & \nGasUsual\pc \\
+4\ \ Also the two frozen coal units & \nCoalCapacity\MW & \textbf{\nCoalP\pc} & \color{soft}(\nCoalLow--\nCoalHigh) & \nCoalUsual\pc \\
+\bottomrule
+\end{tabularx}
+\caption{Chance that demand is covered on 23 December at a low of \minus\nStormLow\C. Step 2: Trimble County 1 at 20\pc\ of its capacity, Brown 10 out, Brown 3 down by 62\MW. Step 3: \nLossGas\MW, the middle of the reported 688 to 846. Step 4: 269 and 120\MW. The last column adds the average net import of the winter before.}
+\label{tab:stages}
+\end{table}
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=66mm,xmin=-2500,xmax=2500,ymin=0,ymax=100,xtick={-2000,-1000,0,1000,2000},xticklabels={2{,}000 to spare,1{,}000 to spare,0,1{,}000 short,2{,}000 short},ytick={0,25,50,75,100},yticklabel={\pgfmathprintnumber{\tick}\,\%},xlabel={MW by which own units exceed or miss demand},title={Chance that the shortfall is no larger than this}]
+  \draw[soft,line width=0.7pt] (axis cs:0,0)--(axis cs:0,100);
+  \draw[orange,line width=1.1pt] (axis cs:1437,0)--(axis cs:1437,100);
+  \addplot[series,blueA] table[col sep=comma,x=mw,y=weather]{results/curves.csv};
+  \addplot[series,blueB] table[col sep=comma,x=mw,y=known]{results/curves.csv};
+  \addplot[series,blue] table[col sep=comma,x=mw,y=gas]{results/curves.csv};
+  \addplot[series,blueD] table[col sep=comma,x=mw,y=coal]{results/curves.csv};
+  \node[anchor=east] at (axis cs:-1350,42) {\lab{1 only temperatures}};
+  \node[fill=white,inner sep=1.5pt] at (axis cs:-620,50) {\lab{2}};
+  \node[fill=white,inner sep=1.5pt] at (axis cs:115,50) {\lab{3}};
+  \node[fill=white,inner sep=1.5pt] at (axis cs:496,50) {\lab{4}};
+  \node[anchor=west] at (axis cs:560,42) {\lab{with all losses}};
+  \node[anchor=west,align=left] at (axis cs:1470,16) {\lab{what happened:}\\[-2pt]\lab{\nPeakImports\MW\ short}};
+\end{axis}
+\end{tikzpicture}
+\caption{How short own units would be on 23 December, for the four steps of \autoref{tab:stages}. The height at zero is the chance that they cover demand. The height further right is the chance that they do with that much firm import.}
+\label{fig:curves}
+\end{figure}
+
+Told only the temperatures, the model expects \nWeatherMissing\MW\ to spare and is \nWeatherP\pc\ sure of success. A shortfall like the real one it thinks all but impossible: \nWeatherBeyond\pc, about 1 in 3,000 (\autoref{fig:curves}). It expects a shortfall only once the loss of gas pressure is put in. With all losses, that is \nCoalMissing\MW\ in the middle and \nCoalMissingHigh\MW\ at the 95th percentile. The real \nPeakImports\MW\ is still just outside, because demand was also high.
+
+Without the model's random failures, success would be all but certain. With them, but without the factor that makes units fail together, it is \nAloneP\pc. So the failures that the model does contain hardly mattered here, and its shared factor had almost no effect on one utility's balance.
+
+\section{Where the missing megawatts went}
+
+From \nWeatherMissing\MW\ to spare to \nPeakImports\MW\ short is a swing of \nSwing\MW. \autoref{fig:bridge} splits it up.
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{axis}[width=0.965\linewidth,height=72mm,xmin=-0.6,xmax=7.6,ymin=-1800,ymax=1550,xtick={0,1,2,3,4,5,6,7},
+  xticklabels={Expected,Demand above\\expectation,Trimble\\County 1,Brown\\3 and 10,Low gas\\pressure,Frozen\\coal units,Everything\\else,What\\happened},
+  x tick label style={align=center,font=\sans\fontsize{6.6}{8}\selectfont,text=ink},ytick={-1000,0,1000},yticklabels={1{,}000 short,0,1{,}000 to spare},title={MW between own units and demand}]
+  \draw[soft,line width=0.7pt] (axis cs:-0.6,0)--(axis cs:7.6,0);
+  \fill[blue] (axis cs:-0.32,0) rectangle (axis cs:0.32,\nRawA);
+  \fill[orange] (axis cs:0.68,\nRawB) rectangle (axis cs:1.32,\nRawA);
+  \fill[blueA] (axis cs:1.68,\nRawC) rectangle (axis cs:2.32,\nRawB);
+  \fill[blueA] (axis cs:2.68,\nRawD) rectangle (axis cs:3.32,\nRawC);
+  \fill[orange] (axis cs:3.68,\nRawE) rectangle (axis cs:4.32,\nRawD);
+  \fill[orange] (axis cs:4.68,\nRawF) rectangle (axis cs:5.32,\nRawE);
+  \fill[blueA] (axis cs:5.68,\nRawG) rectangle (axis cs:6.32,\nRawF);
+  \fill[blue] (axis cs:6.68,\nRawG) rectangle (axis cs:7.32,0);
+  \draw[soft!60,line width=0.4pt] (axis cs:0.32,\nRawA)--(axis cs:0.68,\nRawA) (axis cs:1.32,\nRawB)--(axis cs:1.68,\nRawB) (axis cs:2.32,\nRawC)--(axis cs:2.68,\nRawC) (axis cs:3.32,\nRawD)--(axis cs:3.68,\nRawD) (axis cs:4.32,\nRawE)--(axis cs:4.68,\nRawE) (axis cs:5.32,\nRawF)--(axis cs:5.68,\nRawF) (axis cs:6.32,\nRawG)--(axis cs:6.68,\nRawG);
+  \node[anchor=south] at (axis cs:0,\nRawA) {\lab{+\nWeatherMissing}};
+  \node[anchor=south] at (axis cs:1,\nRawA) {\lab{\minus\nModelDemandGap}};
+  \node[anchor=south] at (axis cs:2,\nRawB) {\lab{\minus\nLossTrimble}};
+  \node[anchor=north] at (axis cs:3,\nRawD) {\lab{\minus\nLossBrown}};
+  \node[anchor=north] at (axis cs:4,\nRawE) {\lab{\minus\nLossGas}};
+  \node[anchor=north] at (axis cs:5,\nRawF) {\lab{\minus\nLossCoal}};
+  \node[anchor=north] at (axis cs:6,\nRawG) {\lab{\minus\nBridgeOther}};
+  \node[anchor=north] at (axis cs:7,\nRawG) {\lab{\minus\nPeakImports}};
+\end{axis}
+\end{tikzpicture}
+\caption{From the middle of the forecast to the outcome. Orange: what the storm brought and the model missed. Light blue: units already broken, and the rest. ``Everything else'' is \nLossRest\MW\ of other missing output, less the failures that the model had already allowed for.}
+\label{fig:bridge}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Demand, \nModelDemandGap\MW.} The model expected \nModelDemand\MW, give or take \nModelDemandSd. The real peak lies \nModelDemandZ\ standard deviations above. The day-ahead forecast published for the area was lower still, at most \nForecastMax\MW.
+  \item \textbf{Units already broken, \nLossTrimble\ and \nLossBrown\MW.} An operator knows most of this in advance. A forecast made on 22 December should start from it, and the engine allows that.
+  \item \textbf{One valve, \nLossGas\MW.} Eight units lost output together because they hang on one pipeline. In the model, units fail one by one, apart from a mild shared factor, and either run fully or not at all. A partial loss of eight units at once has no place in it.
+  \item \textbf{Frozen equipment, \nLossCoal\MW.} Two large coal units kept running at reduced output. The trip data cannot show that, because they count only units that stop.
+\end{itemize}
+
+\section{The same pattern across the country}
+
+One utility on one day proves little. So we asked the model for the trips of all units that run most of the year, in the \nStatesCount\ states that had any at risk (\autoref{fig:trips}).
+
+\begin{figure}[ht]
+\begin{tikzpicture}
+\begin{axis}[name=days,width=0.47\linewidth,height=66mm,xmin=19.4,xmax=27.6,ymin=0,ymax=100,xtick={20,...,27},title={Trips per day, December 2022}]
+  \addplot[name path=lo,draw=none,forget plot] table[col sep=comma,x=day,y=lo]{results/trips.csv};
+  \addplot[name path=hi,draw=none,forget plot] table[col sep=comma,x=day,y=hi]{results/trips.csv};
+  \addplot[blue,opacity=0.2,forget plot] fill between[of=lo and hi];
+  \addplot[series,blue] table[col sep=comma,x=day,y=expected]{results/trips.csv};
+  \addplot[seen] table[col sep=comma,x=day,y=seen]{results/trips.csv};
+  \node[anchor=west] at (axis cs:23.2,88) {\lab{\nPeakTrips\ seen}};
+  \node[anchor=south] at (axis cs:21.5,41) {\lab{expected, with range}};
+\end{axis}
+\begin{axis}[at={(days.south east)},anchor=south west,xshift=13mm,width=0.53\linewidth,height=66mm,ymin=-0.7,ymax=11.7,y dir=reverse,xmin=0,xmax=30,ytick={0,...,11},yticklabels from table={\states}{state},xmajorgrids,ymajorgrids=false,xtick={0,10,20,30},title={By state, 23 and 24 December together}]
+  \addplot[draw=none,mark=none,error bars/.cd,x dir=both,x explicit,error mark=none,error bar style={line width=4.5pt,draw=blue!28}] table[x=expected,y=place,x error plus expr=\thisrow{hi}-\thisrow{expected},x error minus expr=\thisrow{expected}-\thisrow{lo}]{\states};
+  \addplot[only marks,mark=|,mark size=3pt,blue,line width=1.4pt] table[x=expected,y=place]{\states};
+  \addplot[seen] table[x=seen,y=place]{\states};
+\end{axis}
+\end{tikzpicture}
+\caption{Trips seen (orange) against the model's expectation and 90\pc\ range (blue), given the day's temperatures. Right: the twelve states with the most trips. Data: EPA CEMS~\cite{cems}, trips inferred from hourly output.}
+\label{fig:trips}
+\end{figure}
+
+On 23 December \nPeakTrips\ units tripped, about three times the number expected and well outside the range. Over the 23rd and 24th there were \nTripsSeen, against \nTripsExpected\ expected (\nTripsLow\ to \nTripsHigh). Of the \nStatesCount\ states, \nStatesOutside\ were outside their range, among them Pennsylvania, Ohio, Georgia, New York and Indiana. From the 24th on, the national count was back near the expectation, and on the 26th it was below the range.
+
+Two weaknesses show. First, the model hardly raises the trip rate on the cold days, because ordinary winters teach it little about deep cold. Second, it draws the shared factor for each state separately. A storm that crosses half the continent in a day makes states fail together, and the model cannot produce that. Staff of the federal regulator describe the full scale: 90,500\MW\ of unplanned outages at the worst point, and 5,400\MW\ of load shed, the largest controlled load shed in the history of the Eastern Interconnection~\cite{ferc}.
+
+\section{Putting the two parts together}
+
+For 20 to 27 December, before anything was known of the storm, the model gives
+
+\begin{center}\sans\footnotesize
+\begin{tabular}{@{}lrl@{}}
+\toprule
+& \textbf{Chance} & \textbf{90\pc\ range} \\
+\midrule
+$P(Y)$: a low of \minus\nStormLow\C\ or less on one of the eight days & \nWeekStress\pc & \nWeekStressLow\ to \nWeekStressHigh\pc \\
+$P(X\mid Y)$: given that, own units cover demand on all eight & \nWeekSuccess\pc & \nWeekSuccessLow\ to \nWeekSuccessHigh\pc \\
+Such cold, and own units fall short & \nWeekBothFail\pc & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A planner would have read the last line as about 1 in 2,000 for these days. The test above suggests that this was too low, because $P(X\mid Y)$ was too high.
+
+\needspace{9\baselineskip}How much would a common cause change? Suppose that the gas supply fails as it did here in some share of such storms. That share is an \emph{assumption}; we have no data to fit it. Starting from step 2 of \autoref{tab:stages}:
+
+\begin{center}\sans\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Share of such storms in which the gas supply fails & none & 1 in 10 & 1 in 4 & 1 in 2 \\
+\midrule
+Own units cover demand & \nCutNone\pc & \nCutTenth\pc & \nCutQuarter\pc & \nCutHalf\pc \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Limits of this study}
+
+\begin{itemize}
+  \item \textbf{One event, and not chosen blindly.} We studied Elliott because it went wrong. The form of the model was also chosen later, though its numbers were not. A single day cannot validate a probability model; the count of trips over many states is stronger evidence than the result for one utility.
+  \item \textbf{Only step 1 is a forecast.} The losses in steps 2 to 4 come from reports after the event. They explain the outcome.
+  \item \textbf{The area is not the utility.} The EIA figures cover the whole balancing area. The operator reported a peak of 6,559\MW\ for itself~\cite{psc}, where the area had \nPeakDemand\MW. We did not find out what makes up the difference. Others may supply part of the area: on average it exported 354\MW\ net in the winter of 2018--19 and imported \nUsualImports\MW\ in that of 2021--22. If so, our success condition is too strict. But own output was below the operator's own peak as well, so the day counts as a failure either way.
+  \item \textbf{Demand drifts away from the fit.} Fitted to data before December 2022, the demand model is \nLaterMiss\MW\ too low in the winters since, and \nLaterColdMiss\MW\ too low on their coldest days. These averages include the storm.
+  \item \textbf{Trips are inferred, not reported.} A planned stop can look like a trip. Reduced output and failures to start are not counted at all.
+  \item \textbf{No network, reserves or curtailable load.} The Commission found no major transmission problem. About 130\MW\ of load was curtailed under contract~\cite{psc}.
+\end{itemize}
+
+\section{What the model needs next}
+
+\begin{enumerate}
+  \item \textbf{Common causes.} Units that share a pipeline, a plant or a kind of fuel need an event that hits them together.
+  \item \textbf{Partial losses.} Units need states between running and stopped, fitted to hourly output.
+  \item \textbf{A factor shared between states,} so that one storm can strain neighbors together. Imports then shrink when they are needed, as they did here.
+  \item \textbf{A better trip rate in deep cold,} fitted to storms and tested on storms left out of the fit.
+  \item \textbf{Better demand:} day of the week, wind and recent growth, and the operator's own load instead of the area's.
+  \item \textbf{A start from the units known to be out.}
+\end{enumerate}
+
+Each can be checked with the same script against the same day, and against Winter Storm Uri of 2021. The project's roadmap takes them up.
+
+\section*{Reproducing this report}
+Every number and figure without a citation comes from \texttt{python/pgdb/elliott.py} in the project's repository. It reads public files, refits the models and writes the \texttt{results} folder from which this document is typeset. It takes about a minute and a half on a desktop computer. The EIA and EPA files come largely from the Public Utility Data Liberation project~\cite{pudl}.
+
+\renewcommand{\refname}{Sources}
+\begin{thebibliography}{9}\small\raggedright
+\bibitem{psc} Kentucky Public Service Commission. \emph{Electronic Investigation of Louisville Gas and Electric Company and Kentucky Utilities Company Service Related to Winter Storm Elliott.} Order, Case No.\ 2023-00422, 7 January 2025. \href{https://psc.ky.gov/order_vault/Orders_2025/202300422_01072025.pdf}{psc.ky.gov}
+\bibitem{ferc} D.~Huff and H.~Polzin, Federal Energy Regulatory Commission. \emph{2022 Winter Storm Elliott Inquiry Findings.} Slides for the DOE Electricity Advisory Committee, 13 February 2024. \href{https://www.energy.gov/sites/default/files/2024-02/Day\%201\%20-\%20FERC\%202022\%20Winter\%20Storm\%20Elliott\%20Inquiry\%20Findings_untagged.pdf}{energy.gov}
+\bibitem{eia930} U.S.\ Energy Information Administration. \emph{Hourly Electric Grid Monitor} (Form EIA-930), balancing authority LGEE. \href{https://www.eia.gov/electricity/gridmonitor/}{eia.gov}
+\bibitem{cems} U.S.\ Environmental Protection Agency. \emph{Continuous Emission Monitoring Systems}, hourly gross load. \href{https://campd.epa.gov/}{campd.epa.gov}
+\bibitem{noaa} NOAA National Centers for Environmental Information. \emph{Global Historical Climatology Network -- Daily.} \href{https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily}{ncei.noaa.gov}
+\bibitem{pudl} Catalyst Cooperative. \emph{Public Utility Data Liberation (PUDL) Project.} \href{https://catalyst.coop/pudl/}{catalyst.coop/pudl}
+\end{thebibliography}
+\end{document}
+
+To typeset, in this folder, twice so that references settle:
+
+    pdflatex report.tex

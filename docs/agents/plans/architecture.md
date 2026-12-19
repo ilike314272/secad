@@ -36,7 +36,7 @@ python/
   pgprob       BUILT: fits drivers, wear and failures to data; rare events, sensitivity, intervals; regimes, GARCH, MCMC, networks
   pgfit        fitting and data preparation, writes artifacts
   pgweb        BUILT: web server without a framework, engine binding
-  pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model, joint model of one utility
+  pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model, joint model of one utility, Elliott study
   pgref        offline comparison with templib tools; never shipped
 proto/         BUILT: study and result schema
 benchmarks/    BUILT
@@ -166,7 +166,7 @@ sequenceDiagram
 | 5 | Cascades, rare events | Tested on `case39` and `case_ACTIVSg2000`, which have line ratings (`case118` has none). Splitting agrees with brute force; random audit of unflagged scenarios reported |
 | 6 | `pg-web` with tiles | Replay meets the [WebGL budgets](webgl.md#budgets) |
 | 7 | AC, energy function, swing DAE | Equal-area and energy checks: **done** for classical machines. AC flow matches stored solutions of five cases: **done**. Detailed models and comparison with templib tools: open |
-| 8 | Elliott study | Held-out evaluation published with uncertainty |
+| 8 | Elliott study | Held-out evaluation published with uncertainty: **done** for one utility, [report](../../elliott/report.pdf). It sets the order of the [roadmap](../../roadmap.md) |
 
 Milestone 2 already answers the notes' hook question, independent against weather-conditioned `P(>= k)`, without any network model.
 

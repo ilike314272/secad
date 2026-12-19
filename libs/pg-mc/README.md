@@ -22,7 +22,7 @@ ctest --preset clang
 ## What the result answers
 
 - **Success conditions:** at least, at most, or between two values; at the end, in any step or in every step.
-- **Range:** for each condition, the quantiles of the value that decides it, and how the probability of success changes with the threshold. One run therefore answers for every threshold.
+- **Range:** for each condition, the quantiles of the value that decides it, and how the probability of success changes with the threshold. One run therefore answers for every threshold between the 2.5% and 97.5% quantiles. The quantiles come every 2.5%, so beyond those, set the threshold and run again.
 - **Stress × success:** for each driver, the probability of 12 ranges of its value, and of success in each. The products add up to the probability of success over all weather.
 - **Credible range:** numbers of the study may be **uncertain**, given as draws from a posterior. Scenario `s` uses draw `s mod S`, the same one for all numbers, so their correlation is kept. The result then has a 90% range for each probability. The spread between draws minus what sampling alone would cause is the part that only better data can reduce.
 - **Response:** the probability of success at low to high values of each driver.
@@ -52,6 +52,7 @@ Both are corrected for exactly. Check the effective sample size in the result.
 - At most 20,000 buses, 50,000 elements of each kind, 64 drivers, 8 regimes, 8,784 steps.
 - Drivers with regimes or GARCH cannot follow an observed path or have another distribution than the normal one. GARCH holds for one step length only, and so do regimes given as chances per `regime_hours`.
 - A credible range needs at least 20 scenarios per draw. With few per draw, it is rough.
+- Units are on or off; partial losses need a lower capacity. There are no failures with a common cause, which decided [the Elliott case](../../docs/elliott/report.pdf).
 - Failures are independent given the drivers. Real trips are not quite: see [pgdb](../../python/pgdb/README.md#trips-cluster-more-than-weather-explains) for a shared driver that corrects this.
 - Networks imported from snapshots may collapse under merit-order dispatch, because it differs from the dispatch they were solved with.
 - Very rare events need more scenarios, a shift or a boost. With no event seen, the result gives a 95% upper bound, not zero.

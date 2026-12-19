@@ -24,6 +24,8 @@ It needs `noaa_yearly` or `ghcnd/by_year`, and two files from `pudl`; see [data-
 | `trips.json` | the fitted trip model, from `fit.py` |
 | `joint.json` | results of `joint.py` |
 
+[`elliott.py`](elliott.py) writes to `docs/elliott/results` instead.
+
 `states/` and `unit_days/` each hold `vectors.npy` and `outcomes.npy` (memory-mappable), `keys.parquet` in the same row order, the scaling in `meta.json`, and one FAISS index.
 
 ## Design
@@ -89,7 +91,10 @@ This fits the stress and the success of Louisville Gas & Electric and Kentucky U
 
 `P(X, Y) = P(X | Y) P(Y)` always holds. That weather is not caused by the grid is what allows drawing the weather first and the outages after it.
 
-**Do not read these as blackout risks.** Imports, reserves, other utilities and the network are left out, and some planned stops count as trips. All of these except the missing network make the result pessimistic.
+**Do not read these as blackout risks.** Two kinds of error pull in opposite directions:
+
+- **Too pessimistic:** imports and reserves are left out, some planned stops count as trips, and the demand is that of the whole balancing area, part of which others may supply.
+- **Too optimistic:** there are no failures with a common cause, no partial losses, and no network. On 23 December 2022 these decided the day; see [the Elliott study](#the-elliott-study).
 
 ### The stress
 
@@ -128,4 +133,23 @@ Trips of units that run most of the year, all states since 2015: 145,466 state-d
 | Uri, down to −13.3 °C | 85.9% | 78.5 to 91.2% |
 | Elliott, down to −20.6 °C | 46.4% | 37.8 to 54.5% |
 
+The last line uses today's units and a demand fit that includes the storm. It is not a forecast of that day; the next section has one.
+
 A rare event, 2,000 MW short, comes out the same from 2 million plain scenarios (3.76 ± 0.14 in 10,000) as from 500,000 weighted ones (3.77 ± 0.28).
+
+## The Elliott study
+
+```powershell
+python python/pgdb/elliott.py
+```
+
+This fits the same models to nothing later than 30 November 2022, for the units of that time, and asks about the storm. It takes about a minute and a half and writes every number and figure of the [report](../../docs/elliott/report.pdf).
+
+| Told to the model | Own units cover demand on 23 December | 90% credible range |
+| --- | --- | --- |
+| Only the temperatures | 97% | 96 to 98% |
+| Also the units already broken | 86% | 82 to 90% |
+| Also the loss of gas pressure, 767 MW | 41% | 37 to 45% |
+| Also two frozen coal units, 389 MW | 15% | 13 to 18% |
+
+Own units were 1,437 MW short. With only the temperatures, the model gave that a chance of 0.03%. In the whole country 88 units tripped that day, where it expected 30 (18 to 45).

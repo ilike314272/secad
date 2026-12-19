@@ -10,8 +10,8 @@ share. Demand follows the low too. Success means that the units left can serve t
 Everything is fitted to days before 2024 outside the two held-out storms, and tested on the rest.
 The trips are inferred from hourly output (see build.py). Peaking units that just end their run look the same, so the model learns
 from units that run most of the year, and peaking units get the trip rate of an average such unit. Some planned stops remain, which
-makes the result pessimistic. So does leaving out imports. No network is modelled: lines of real systems
-are not public. Build the database first (build.py), which needs the raw data (tools/data).
+makes the result pessimistic. So does leaving out imports. Leaving out common causes and partial losses makes it optimistic, and
+mattered more in December 2022: see elliott.py. No network is modelled: lines of real systems are not public. Build the database first (build.py), which needs the raw data (tools/data).
 """
 import argparse
 import json
@@ -70,10 +70,10 @@ class Source:
         x, y = x[k["row"]], np.stack([k["risk"].astype("f8"), k["events"]], 1)
         return {c: x[:, i] for i, c in enumerate(meta["columns"])}, y, k["state"].astype(str), k["date"].astype("datetime64[D]"), k["split"].astype(str)
 
-    def fleet(self):
-        """Present generators of the utilities: plant, id, winter capacity, technology."""
+    def fleet(self, day="9999-12-31"):
+        """Generators of the utilities as last reported by that day: plant, id, winter capacity, technology."""
         path = (self.raw / "pudl/core_eia860m__changelog_generators.parquet").as_posix()
-        return self.rows(f"""WITH latest AS (SELECT *, row_number() OVER (PARTITION BY plant_id_eia, generator_id ORDER BY report_date DESC) AS k FROM '{path}')
+        return self.rows(f"""WITH latest AS (SELECT *, row_number() OVER (PARTITION BY plant_id_eia, generator_id ORDER BY report_date DESC) AS k FROM '{path}' WHERE report_date <= DATE '{day}')
             SELECT plant_id_eia AS plant, plant_name_eia AS name, generator_id AS unit, winter_capacity_mw AS mw, technology_description AS kind FROM latest
             WHERE k = 1 AND utility_name_eia IN {UTILITIES} AND operational_status = 'existing' AND generator_retirement_date IS NULL AND winter_capacity_mw > 0 ORDER BY 1, 3""")
 
@@ -217,13 +217,14 @@ def fit_units(source, h, dates, low, plants, say, draws):
 
 # --- demand --------------------------------------------------------------------------------------------------------------
 
-def fit_demand(source, dates, low, say, report):
-    """Highest demand of a winter day as level (1 + effects of the low), and how the rest varies from day to day."""
+def fit_demand(source, dates, low, say, report, until=None):
+    """Highest demand of a winter day as level (1 + effects of the low), and how the rest varies from day to day. Uses the days
+    before `until`, and gives the level at that time."""
     day, mw = source.demand()
     at = np.searchsorted(dates, day)
     ok = (at < len(dates)) & (dates[np.minimum(at, len(dates) - 1)] == day) & np.isin(day.astype("datetime64[M]").astype(int) % 12, (11, 0, 1))
     day, mw, t = day[ok], mw[ok], low[at[ok]]
-    year = (day - day[-1]).astype(float) / stress.YEAR
+    year = (day - (day[-1] if until is None else until)).astype(float) / stress.YEAR
 
     def fit(rows):
         best = None
@@ -237,19 +238,21 @@ def fit_demand(source, dates, low, say, report):
     train = day < source.start
     _, _, rest = fit(train)
     later, coldest = rest[~train], rest[~train & (t < -12)]
-    (cold, deep), c, rest = fit(np.ones(len(t), bool))  # demand has grown of late, so the study uses all days
+    used = np.ones(len(t), bool) if until is None else day < until  # demand has grown of late, so the study uses all days
+    (cold, deep), c, rest = fit(used)
+    day, t, rest = day[used], t[used], rest[used]
     follows = np.diff(day).astype(int) == 1
     b = np.corrcoef(rest[:-1][follows], rest[1:][follows])[0, 1]
     out = {"level": float(c[0]), "cold": [[cold, float(c[2] / c[0])], [deep, float(c[3] / c[0])]], "sigma": float(rest.std() / c[0]), "reversion_hours": float(-24 / math.log(b))}
     say(f"\nDemand in winter: {c[0]:,.0f} MW on a mild day, {c[2]:+.0f} MW per °C of the low below {cold} °C, {c[3]:+.0f} more below {deep} °C, {c[1]:+.0f} MW per year, the rest ± {rest.std():.0f} MW")
     say(f"  Fitted to days before {source.start} only, later winters are off by {later.mean():+.0f} ± {later.std():.0f} MW, and {len(coldest)} days below -12 °C by {coldest.mean():+.0f} ± {coldest.std():.0f} MW. With all days that becomes {rest[t < -12].mean():+.0f} ± {rest[t < -12].std():.0f} MW")
-    report["demand"] = {**out, "later": [float(later.mean()), float(later.std())]}
+    report["demand"] = {**out, "later": [float(later.mean()), float(later.std())], "later_cold": [float(coldest.mean()), float(coldest.std())]}
     return out
 
 
 # --- the study ---------------------------------------------------------------------------------------------------------------
 
-def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair, demand, seed=1):
+def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair, demand, seed=1, start_day=START_DAY, days=DAYS):
     from pgweb import study_pb2 as pb
     rng = np.random.default_rng(seed)
     s = pb.Study(name="Kentucky cold spell")
@@ -264,7 +267,7 @@ def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair
         return len(s.uncertain), mean
     # Y
     t = s.drivers.add(id=TEMPERATURE, name="Daily low", unit="°C", mean=season.level, yearly_swing=season.swing, yearly_peak_day=season.peak, spread_swing=season.spread_swing, spread_peak_day=season.spread_peak)
-    half = season.swing2 * math.cos(4 * math.pi / stress.YEAR * (START_DAY + DAYS / 2 - season.peak2))  # the half-yearly wave hardly changes within the study
+    half = season.swing2 * math.cos(4 * math.pi / stress.YEAR * (start_day + days / 2 - season.peak2))  # the half-yearly wave hardly changes within the study
     t.mean += half
     chosen = rng.permutation(len(weather_draws))[:DRAWS]
     t.uncertain, _ = uncertain("Average low", [weather_draws[i].mean * season.spread for i in chosen])
@@ -281,7 +284,7 @@ def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair
     s.drivers.add(id=SHARED, name="Shared conditions", mean=-sigma ** 2 / 2, sigma=sigma, reversion_hours=24)
     s.drivers.add(id=DEMAND, name="Demand level", unit="pu", sigma=demand["sigma"], reversion_hours=demand["reversion_hours"])
     # X given Y
-    g, middle = h.groups.index(STATE), 2 * math.pi * (START_DAY + DAYS / 2) / stress.YEAR
+    g, middle = h.groups.index(STATE), 2 * math.pi * (start_day + days / 2) / stress.YEAR
     level, log_rate = uncertain("Trip rate of the state", h.theta[pick, g, :3] @ [1, math.sin(middle), math.cos(middle)])
     effects = []
     for (reference, _), x in zip(COLD, (h.theta[pick, g, 3], h.beta[pick, 0], h.beta[pick, 1])):
@@ -304,7 +307,7 @@ def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair
     load.demand_effects.add(driver=DEMAND, coefficient=1)
     s.targets.add(quantity=pb.UNSERVED_MW, comparison=pb.AT_MOST, threshold=0, when=pb.EVERY_STEP)
     s.givens.add(quantity=pb.DRIVER_VALUE, element=TEMPERATURE, comparison=pb.AT_MOST, threshold=-15)
-    s.run.scenarios, s.run.steps, s.run.hours_per_step, s.run.start_hour, s.run.seed = 200_000, DAYS, 24, 24 * START_DAY, 1
+    s.run.scenarios, s.run.steps, s.run.hours_per_step, s.run.start_hour, s.run.seed = 200_000, days, 24, 24 * start_day, 1
     return s
 
 
