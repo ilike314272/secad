@@ -22,6 +22,7 @@ It needs `noaa_yearly` or `ghcnd/by_year`, and two files from `pudl`; see [data-
 | `unit_days/` | unit that ran all the day before, and day: weather plus unit features |
 | `grid.duckdb` | views over the Parquet files |
 | `trips.json` | the fitted trip model, from `fit.py` |
+| `joint.json` | results of `joint.py` |
 
 `states/` and `unit_days/` each hold `vectors.npy` and `outcomes.npy` (memory-mappable), `keys.parquet` in the same row order, the scaling in `meta.json`, and one FAISS index.
 
@@ -71,3 +72,60 @@ Reduction in log loss against one fixed trip rate (higher is better). None of th
 ## Trips cluster more than weather explains
 
 On later years, trips per state-day vary 3.4 times as much as they would if units failed independently given the model (2.0 times in training years). Ignoring this makes joint failures look too rare. A random term shared by all units of a state, with standard deviation 0.52 in the log rate, explains the training figure; later years suggest 0.61. `Model.shared_driver(id)` returns it as a study driver, and `reliability(..., shared=id)` links a unit to it. How long such a spell lasts was not fitted; the default is 24 hours.
+
+## P(X, Y) for one utility
+
+```powershell
+python python/pgdb/joint.py
+```
+
+This fits the stress and the success of Louisville Gas & Electric and Kentucky Utilities, multiplies them, and writes the study that the editor offers as **Kentucky, from data** (about a minute). Success `X`: the utility's own units cover demand on each of 14 days from 11 January. Stress `Y`: a low of −15 °C or less on one of them.
+
+| | Probability | 90% credible range |
+| --- | --- | --- |
+| `P(Y)` | 21.8% | 20.8 to 22.9% |
+| `P(X \| Y)` | 70.4% | 61.9 to 78.8% |
+| `P(X, Y)` | 15.4% | 13.3 to 17.6% |
+
+`P(X, Y) = P(X | Y) P(Y)` always holds. That weather is not caused by the grid is what allows drawing the weather first and the outages after it.
+
+**Do not read these as blackout risks.** Imports, reserves, other utilities and the network are left out, and some planned stops count as trips. All of these except the missing network make the result pessimistic.
+
+### The stress
+
+Daily lows of Kentucky, 10,592 days up to 2023. The 1,078 later days only test. Uri and Elliott were held out throughout.
+
+| Model | BIC above the best | Log score on later days | Calibration gap | Days below the predicted 1% |
+| --- | --- | --- | --- | --- |
+| Climatology | – | −1.477 | 0.062 | 0.83% |
+| One process | 1,683 | −1.025 | 0.073 | 1.95% |
+| GARCH | 1,625 | −1.012 | 0.077 | 2.04% |
+| 2 regimes | 757 | −0.940 | **0.030** | 0.74% |
+| **3 regimes**, used | **0** | **−0.902** | 0.042 | 1.02% |
+
+Over 32 years, 22% had a low of −15 °C or less in these two weeks; the model gives 21.8%. For −10 °C it gives 62% against 69%, and for −20 °C 2.9% against none.
+
+### The success
+
+Trips of units that run most of the year, all states since 2015: 145,466 state-days with 82,391 trips.
+
+| Log score per state-day | 2024 onward | Uri and Elliott |
+| --- | --- | --- |
+| This model | −0.8891 | −0.9102 |
+| Average for the state and month | −0.8882 | −0.9156 |
+| Neural networks on top | **−0.8871** | **−0.9087** |
+
+- **On ordinary days, weather adds nothing** over the average for the state and month. In the two storms it helps a little. The networks gain 0.002 at most, so the study does not use them.
+- **The slope for cold has the wrong sign in places.** Trips rise with cold below −10 °C in all states, but fall in Kentucky below 0 °C and everywhere below −20 °C. Perhaps units are kept running when demand is high. Do not trust a single slope.
+- **Elliott is underestimated:** on 23 December 2022, 3 of 30 units tripped in Kentucky; the model expected 0.5, with a 90% range of 0 to 2.
+- Success falls with cold mostly because **demand rises**: by 86 MW per °C below 8 °C, and by 47 more below −4 °C. A fit to the years before 2024 was 617 MW too low on 28 later days below −12 °C. The study uses a fit to all days, which is right on average there but has not been tested on new ones.
+
+### The product
+
+| Daily lows of | `P(X \| Y)` | 90% credible range |
+| --- | --- | --- |
+| A mild January week, down to −6.7 °C | 99.3% | 98.7 to 99.7% |
+| Uri, down to −13.3 °C | 85.9% | 78.5 to 91.2% |
+| Elliott, down to −20.6 °C | 46.4% | 37.8 to 54.5% |
+
+A rare event, 2,000 MW short, comes out the same from 2 million plain scenarios (3.76 ± 0.14 in 10,000) as from 500,000 weighted ones (3.77 ± 0.28).

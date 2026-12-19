@@ -6,6 +6,7 @@ Distributions, time-series fits, degradation and first-passage models, built on 
 | --- | --- |
 | `distributions.cpp` | Eight families: tail probabilities, quantiles, maximum likelihood fits, distance from data; incomplete gamma and beta functions; exact binomial intervals; number of failures among independent components |
 | `processes.cpp` | Mean-reverting series with a daily cycle and gaps; wear as a Wiener or gamma process; probability that wear reaches a limit in time |
+| `learning.cpp` | MCMC (the No-U-Turn sampler), a hierarchical count model, small neural networks, stochastic differential equations with jumps |
 
 ## Models
 
@@ -14,6 +15,8 @@ Distributions, time-series fits, degradation and first-passage models, built on 
 - **Wiener wear** drifts, may recover, and is read with error. Readings are split into segments at maintenance, and covariates can be removed.
 - **Gamma wear** never decreases. It is read without error.
 - **First passage** includes the uncertainty of the drift.
+- **Counts:** negative binomial, with effects that differ between groups and are pulled toward their mean. The sampler starts from the most likely values and uses the centred form, which suits groups with many events. With few events per group it can get stuck; check for divergent steps.
+- **Networks** have tanh layers and are trained with Adam. They return the weights that did best on held-out rows.
 
 ## Limits
 

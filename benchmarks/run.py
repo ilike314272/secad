@@ -97,6 +97,32 @@ def probability():
     show("the same by subset simulation", best(lambda: pp.subset(g, 2)), "ms")
 
 
+def learning():
+    import numpy as np
+    import pgprob as pp
+    from pgprob import hazard, learn, stress
+    rng = np.random.default_rng(1)
+    at, x, u = 0, 0.0, np.empty(10_000)
+    for i in range(len(u)):
+        at = at if rng.random() < (0.8, 0.93)[at] else 1 - at
+        x = (-1.3, 0.4)[at] + 0.4 * (x - (-1.3, 0.4)[at]) + 0.5 * rng.standard_normal()
+        u[i] = x
+    show("10,000 days: fit 2 regimes", best(lambda: stress.fit_regimes(u, 2)), "ms")
+    show("10,000 days: fit GARCH", best(lambda: stress.fit_garch(u)), "ms")
+    two = stress.fit_regimes(u, 2)
+    show("the same 2 regimes: 4 chains of 600 steps", best(lambda: stress.sample_regimes(u, two)) / 1e3, "s")
+    rows, groups = 50_000, 50
+    group, a, b = np.repeat(np.arange(groups), rows // groups), rng.standard_normal(rows), rng.standard_normal(rows)
+    y = rng.poisson(np.exp(-1 + 0.2 * a + (0.1 + 0.1 * rng.standard_normal(groups)[group]) * b) * rng.gamma(2, 0.5, rows)).astype(float)
+    show("50,000 rows in 50 groups: 4 chains of 800 steps", best(lambda: hazard.fit_hazard(y, np.ones(rows), group, a[:, None], np.stack([np.ones(rows), b], 1))) / 1e3, "s")
+    logp = lambda q: (-0.5 * float(q @ q), -q)
+    show("Python function, 10 parameters: 4 chains of 1,000 steps", best(lambda: learn.sample(logp, np.zeros(10))) / 1e3, "s")
+    features = np.stack([a, b], 1)
+    show("50,000 rows: 5 networks, 10 epochs", best(lambda: learn.Net(epochs=10).fit(features, y)) / 1e3, "s")
+    f = lambda t, y: -0.5 * y
+    show("SDE: 10,000 paths of 1,000 steps", best(lambda: learn.sde(f, lambda t, y: 0.3 * np.ones_like(y), np.zeros(10_000), 1000, 0.01)), "ms")
+
+
 def engine():
     import common
     from pgweb import engine as e
@@ -113,6 +139,21 @@ def engine():
         study.run.ac, study.run.scenarios = True, 512 * blocks // 50
         best = min(e.run(study).elapsed_seconds for _ in range(2))
         show(f"{len(study.buses)} buses, {cores} threads, with voltages", study.run.scenarios * study.run.steps / best / 1e6, "million/s")
+    from pgweb import study_pb2 as pb
+    study = pb.Study.FromString((ROOT / "apps/web/examples/kentucky.pgstudy").read_bytes())
+    study.run.scenarios = 1_000_000
+    for name in ("regimes and uncertain numbers", "uncertain numbers as exact", "one process instead of regimes"):
+        if name.startswith("uncertain"):
+            for o in (*study.drivers, *(g.reliability for g in study.generators), *(x for g in study.generators for x in g.reliability.effects), *(x for d in study.loads for x in d.demand_effects)):
+                o.uncertain = 0
+            del study.uncertain[:]
+        if name.startswith("one"):
+            del study.regimes[:]
+            study.regime_hours = 0
+            for d in study.drivers:
+                del d.regimes[:]
+            study.drivers[0].sigma, study.drivers[0].reversion_hours = 6, 50
+        show(f"Kentucky, {cores} threads: {name}", study.run.scenarios * study.run.steps / min(e.run(study).elapsed_seconds for _ in range(3)) / 1e6, "million/s")
 
 
 # --- web server ---------------------------------------------------------------------------------------
@@ -276,7 +317,7 @@ def quality(search, np):
 
 
 def main():
-    parts = {"math": math_kernels, "network": network, "probability": probability, "engine": engine, "server": server, "database": database}
+    parts = {"math": math_kernels, "network": network, "probability": probability, "learning": learning, "engine": engine, "server": server, "database": database}
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("parts", nargs="*", metavar="PART", help=f"any of: {', '.join(parts)}")
     p.add_argument("--save", type=Path)

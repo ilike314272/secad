@@ -85,7 +85,7 @@ export function fitDialog(model, target, title, api, done) {
     const out = [table(["", "Estimate", "Standard error"], r.parameters.map((p) => [p.name, number(p.value), p.error ? `± ${number(p.error, 2)}` : "–"]))];
     if (!wear) {
       const width = (r.high - r.low) / r.seen.length, x = r.seen.map((_, i) => r.low + (i + 0.5) * width), fitted = r.expected.length > 0;
-      out.unshift(h("h3", {}, moving ? `Movement: ${r.candidates.find((c) => (c.name === "GARCH") === r.driver.garch.hours > 0 && (c.name[0] === String(r.regimes.length)) === r.regimes.length > 0).name}` : `Distribution: ${FAMILIES[r.driver.distribution.family].label.split(" (")[0].toLowerCase()}`),
+      out.unshift(h("h3", {}, moving ? `Movement: ${r.regimes.length ? `${r.regimes.length} regimes` : r.driver.garch.hours ? "GARCH" : "one process"}` : `Distribution: ${FAMILIES[r.driver.distribution.family].label.split(" (")[0].toLowerCase()}`),
         chart({ x, bars: r.seen, lines: fitted ? [{ y: r.expected, class: "curve second" }] : [], yRange: [0, Math.max(...r.seen, ...r.expected)], xText: (v) => number(v), yText: percent, label: "Distribution of the data", height: 130,
           rest: moving ? "Share of deviations from the cycles in each range" : "Share of values in each range, without the daily cycle", say: (i) => `${number(x[i] - width / 2)} to ${number(x[i] + width / 2)}: ${percent(r.seen[i])} of the data${fitted ? `, ${percent(r.expected[i])} by the fit` : ""}` }),
         fitted ? h("p", { class: "key" }, h("i"), "Data", h("i", { class: "dash second" }), "Fit") : null);

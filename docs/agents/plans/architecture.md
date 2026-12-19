@@ -21,11 +21,11 @@ libs/
   pg-math      BUILT: vector math, Philox, linear algebra, ODE steps, bit sets, losses
   pg-exo       OU, jump diffusion, regimes, spatial correlation
   pg-markov    two-state, multi-state, semi-Markov age, Hawkes excitation
-  pg-prob      BUILT: distributions, series fits, Wiener and gamma wear, first passage (was pg-degrade)
+  pg-prob      BUILT: distributions, series fits, Wiener and gamma wear, first passage (was pg-degrade); MCMC, count models, networks, SDEs
   pg-grid      BUILT: sparse LU, DC, PTDF/LODF, islanding, AC, dispatch; also swings, energy function, ratings, adequacy
   pg-dyn       detailed machine and inverter models; the classical model is in pg-grid
   pg-limit     limit states as signed margins, structure functions
-  pg-mc        BUILT: study engine with drivers of any distribution, outages, wear, DC or AC flow, cascades, importance sampling
+  pg-mc        BUILT: study engine with drivers of any distribution, regimes, GARCH, uncertain numbers, outages, wear, DC or AC flow, cascades, importance sampling
   pg-io        artifacts, manifests, tiles
 apps/
   pg-cache     desktop: builds cache artifacts
@@ -33,10 +33,10 @@ apps/
   web          BUILT: WebGL grid editor; the replay viewer is still a plan
 python/
   pggrid       BUILT: network analysis from Python, MATPOWER case import
-  pgprob       BUILT: fits drivers, wear and failures to data; rare events, sensitivity, intervals
+  pgprob       BUILT: fits drivers, wear and failures to data; rare events, sensitivity, intervals; regimes, GARCH, MCMC, networks
   pgfit        fitting and data preparation, writes artifacts
   pgweb        BUILT: web server without a framework, engine binding
-  pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model
+  pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model, joint model of one utility
   pgref        offline comparison with templib tools; never shipped
 proto/         BUILT: study and result schema
 benchmarks/    BUILT

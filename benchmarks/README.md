@@ -4,7 +4,7 @@
 python benchmarks/run.py --save build/bench.json
 ```
 
-Name parts to run fewer: `math`, `network`, `probability`, `engine`, `server`, `database`. Close other programs first.
+Name parts to run fewer: `math`, `network`, `probability`, `learning`, `engine`, `server`, `database`. Close other programs first.
 
 ## Desktop results, 2026-12-19
 
@@ -36,6 +36,8 @@ Block size matters when all cores are busy, because hyperthreads share a cache. 
 
 The new engine also collects ranges and responses in this time. The only results that changed are overload probabilities of branches at exactly 100%, which rounding used to decide. On nine buses, one fell from 12.7% to 0.
 
+**Regimes and uncertain numbers** cost little. The [Kentucky study](../python/pgdb/README.md#px-y-for-one-utility) has 30 units on one bus and runs on 20 threads at 43 million scenario-steps per second with one process per driver, the same with three regimes, and 37 million with 200 posterior draws. Older studies run within about 1% of the speed of the engine before these features (commit `3f506d9`) and give identical results.
+
 **Probability models**, one thread:
 
 | Task | Time |
@@ -46,6 +48,18 @@ The new engine also collects ranges and responses in this time. The only results
 | First-passage probability at 10,000 times, uncertain drift | 32 ms |
 | Rare failure by FORM | 0.40 ms |
 | The same by subset simulation | 1.6 ms |
+
+**Learning** (chains and networks run in parallel):
+
+| Task | Time |
+| --- | --- |
+| Fit 2 regimes to 10,000 days, 16 starts | 0.90 s |
+| Fit GARCH to the same | 22 ms |
+| Posterior of the 2 regimes, 4 chains of 600 steps | 9.2 s |
+| Posterior of a hierarchical count model, 50,000 rows in 50 groups, 4 chains of 800 steps | 13.4 s |
+| Posterior of a Python function, 10 parameters, 4 chains of 1,000 steps | 0.28 s |
+| Train 5 networks on 50,000 rows, 10 epochs | 0.28 s |
+| SDE in Python functions, 10,000 paths of 1,000 steps | 91 ms |
 
 **Network analysis**, one thread:
 

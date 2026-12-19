@@ -21,6 +21,14 @@ Three different questions share this notation. Every run must say which one it a
 | **Marginal** | `∫ P(X ∈ C \| y) p(y) dy`, e.g. annual LOLE | Many `y` | One or a few per `y` |
 | **Decomposition** | How much variance is common-mode, `Var(E[X\|Y])` | Many `y` | At least 2 per `y` |
 
+### Joint probability
+
+```
+P(X ∈ C, Y ∈ D) = P(X ∈ C | Y ∈ D) · P(Y ∈ D),    P(X ∈ C) = ∫ P(X ∈ C | y) p(y) dy
+```
+
+With success conditions `C` and stress `D`, this is success under stress times the probability of the stress. It holds for any `X` and `Y`. Exogeneity, meaning that the grid does not change the weather, is a separate assumption: it allows simulating `y` first and reading `P(X | y)` as an effect. Built in [`pg-mc`](../../libs/pg-mc/README.md), which returns all three from one run.
+
 ## Variables
 
 | Class | Examples | Representation | Memory carried between steps |
@@ -156,7 +164,7 @@ E[ Var_y( mean_M ) ] = Var(E[X|Y]) + E[Var(X|Y)] / M
 
 Subtract the within-`y` variance divided by `M`.
 
-Model uncertainty (posterior of `θ`, `β`) is reported separately from Monte Carlo error. More scenarios shrink only the second.
+Model uncertainty (posterior of `θ`, `β`) is reported separately from Monte Carlo error. More scenarios shrink only the second. Built: `P̂_s` is the estimate from the scenarios that use posterior draw `s`, and the spread of `P̂_s` minus its sampling variance is the model's share.
 
 ## Corrections to the notes
 
@@ -180,4 +188,5 @@ Derived by reading the notes; no code was run.
 - **Canada is deferred.** Scope is the US for now ([scope.md](scope.md)).
 - **Hydro.** Reservoir level and inflow need their own slow states; the notes do not cover them.
 - **Fragility without GADS.** Open unit-level outage data exists for California (CAISO) and for reactors (NRC), and trips can be inferred from EPA hourly output ([data-us.md](data-us.md)). None gives labelled cold-weather failures for gas and coal units nationally, so results still need prior-sensitivity runs.
+- **Cold and trips.** The trend of inferred trips with cold is weak and changes sign ([results](../../python/pgdb/README.md#the-success)). Causes of outages would be needed to say how much is cold and how much is planned.
 - **Synthetic networks.** Real base cases are restricted. Line-level results on synthetic grids say nothing about real lines.

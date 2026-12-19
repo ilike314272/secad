@@ -287,7 +287,7 @@ def make_study(season, weather, weather_draws, h, units, new_unit, fleet, repair
     for (reference, _), x in zip(COLD, (h.theta[pick, g, 3], h.beta[pick, 0], h.beta[pick, 1])):
         effects.append((reference, *uncertain(f"Effect of lows below {reference} °C", x)))
     for i, (name, mw, key) in enumerate(fleet):
-        unit = s.generators.add(id=i + 1, name=name, bus=1, x=6 + 11 * (i % 8) - 1.8 * (i // 8), y=26 + 6 * (i // 8), capacity_mw=mw)  # rows shifted so that lines pass between units
+        unit = s.generators.add(id=i + 1, name=name, bus=1, x=6 + 11 * (i % 8) - 1.8 * (i // 8), y=26 + 10 * (i // 8), capacity_mw=mw)  # so that lines pass between units and names
         if key is None:
             continue  # water power: small, and not in the data on trips
         draws = units.get(key, new_unit)

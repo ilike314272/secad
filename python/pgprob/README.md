@@ -25,6 +25,11 @@ python -m pgprob failures failures.csv --column age_years --observed 40
 | How likely is a rare failure given a margin function? | `form`, `subset` |
 | Which input matters most? | `variance_shares` (Sobol) |
 | How many components fail at once? | `count`, `at_least` |
+| Does a series switch between regimes, or come in bursts? | `stress.fit_regimes`, `stress.fit_garch`, `stress.fit_path`; the lowest BIC wins |
+| Which parameters do the data allow? | `learn.sample` (MCMC, for any log density with a gradient), `stress.sample_regimes`, `stress.fit_garch(chains=4)` |
+| How do events depend on conditions, and how does that differ between groups? | `hazard.fit_hazard`, a Bayesian hierarchical count model |
+| What does the model miss? | `learn.Net`, small neural networks on top of it, as an `offset` |
+| How does an equation with noise and jumps evolve? | `learn.sde` (Milstein's method) |
 | How sure is a probability or a prediction? | `binomial_interval`, `conformal` |
 
 ## Choosing a distribution for a driver
@@ -37,6 +42,12 @@ python -m pgprob failures failures.csv --column age_years --observed 40
 | `empirical` | The data's own quantiles. Cannot exceed what was observed |
 
 The fit uses all the data. As a check, it is repeated on the first 70%, and `coverage` reports how much of the rest falls in that fit's 90% band. Well below 90% means that the past does not describe the future: a trend, a season, or the wrong shape.
+
+## Checking a fit by MCMC
+
+`Chains.settled` is true if all R-hat values are below 1.02, every parameter has more than 100 effective draws, and at most one draw in 1,000 diverged. Do not use draws that have not settled. `summary()` prints the numbers.
+
+Regimes are found by EM from 16 random starts, because a single start can end in a poor fit. More regimes always fit better, so compare them by BIC and on later data. `score` gives the log density of each value given the past, and `calibration` how far the predicted chances are from the observed shares.
 
 ## Read before using the numbers
 

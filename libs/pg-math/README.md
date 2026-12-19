@@ -34,8 +34,9 @@ From another CMake project, use `add_subdirectory(libs/pg-math)` or an installed
 | Sparse and batched | CSR products, conjugate gradients, many small LU or tridiagonal systems at once |
 | Time stepping | Exact Ornstein–Uhlenbeck step with importance weight, first-order lag, DOPRI5 with error control per scenario, RODAS3 for stiff systems and index-1 DAEs. DOPRI5 can resume with each scenario's own step size |
 | Power systems | Swing equation rates; Newton steps of AC power flow for eight scenarios at once; line loadings; two-state Markov failure and repair over a step |
+| Random processes | One step for many scenarios: Milstein's method for stochastic differential equations, jumps, regime switching, an Ornstein–Uhlenbeck process that switches with the regime, GARCH |
 | Bit sets | Compare to bits, count, pack, `k`-out-of-`n` counting across scenarios, table lookup |
-| Training | Logistic and Poisson likelihoods with gradients, pinball loss, normal CRPS, softmax, Adam, scalar Kalman filters |
+| Training | Logistic, Poisson, negative binomial and GARCH likelihoods with gradients, hidden Markov models (forward and backward passes), pinball loss, normal CRPS, softmax, Adam, scalar Kalman filters |
 
 Sparse LU is in [`pg-grid`](../pg-grid/README.md). Not here yet: copulas, quasi-random numbers, automatic differentiation, threading, and WebAssembly.
 
@@ -90,6 +91,11 @@ Core i7-12700F, one performance core, 1,024 elements, Clang 22, 2026-12-19. Nano
 | OU step, weight and normal draw, float | 17.2 | 1.2 |
 | AC line loading | 18.8 | 1.1 |
 | Markov failure and repair probabilities | 44.3 | 2.7 |
+| Milstein step, without the normal draw | 5.2 | 0.18 |
+| Next regime, of three | 1.8 | 0.48 |
+| Switching OU step, three regimes | 2.9 | 0.54 |
+| GARCH step | 2.8 | 0.62 |
+| Negative binomial likelihood with gradient | 36.0 | 3.3 |
 
 The scalar column exists to check results, not for speed: it calls a library function for every FMA. The standard library's `exp` took 3.3 ns here.
 

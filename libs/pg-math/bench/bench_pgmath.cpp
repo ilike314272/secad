@@ -37,6 +37,9 @@ int main() {
     std::vector<uint8_t> flag(n);
     const double branch[8] = {1, -9, -1, 9, -1, 9, 1, -9};
     uint32_t step = 0;
+    const double move3[9] = {0.8, 0.9, 1, 0.2, 0.9, 1, 0.3, 0.6, 1}, b3[3] = {0.5, 0.6, 0.7}, level3[3] = {-1, 0, 1}, sd3[3] = {1, 0.5, 1};
+    const double garch[4] = {0.1, 0.1, 0.8, 0.05};
+    std::vector<double> regime(n, 0.0), variance(n, 1.0);
     volatile double sink = 0;
 
     struct Row { const char *name; std::function<void()> f; };
@@ -65,6 +68,12 @@ int main() {
         {"dbetween", [&] { pgm_dbetween(n, x.data(), 0.2, 0.8, flag.data()); }},
         {"dmarkov_rates", [&] { std::copy(x.begin(), x.end(), z.begin()); pgm_dmarkov_rates(n, 0.1, 1, z.data(), o.data()); }},
         {"dmarkov_flip", [&] { pgm_dmarkov_flip(n, x.data(), y.data(), y.data(), 0, flag.data()); }},
+        {"dmilstein_step", [&] { pgm_dmilstein_step(n, 1e-3, x.data(), y.data(), x.data(), y.data(), o.data()); }},
+        {"djump_add", [&] { pgm_djump_add(n, 0.1, 0.1, 0.1, x.data(), y.data(), o.data()); }},
+        {"dregime_next, 3 regimes", [&] { pgm_dregime_next(n, 3, move3, x.data(), regime.data()); }},
+        {"dswitch_step, 3 regimes", [&] { pgm_dswitch_step(n, 3, regime.data(), b3, level3, sd3, x.data(), o.data()); }},
+        {"dgarch_step", [&] { pgm_dgarch_step(n, garch, x.data(), variance.data(), o.data()); }},
+        {"dnegbin_nll", [&] { sink = sink + pgm_dnegbin_nll(n, x.data(), y.data(), 2, o.data(), nullptr); }},
     };
     const int top = pgm_best_isa();
     std::printf("ns per element, one thread, n = %zu\n%-24s", n, "kernel");
