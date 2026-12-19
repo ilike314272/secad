@@ -6,7 +6,7 @@ Start here before working on this repository.
 
 **Scope:** the United States for now, modelled by interconnection. Canada is deferred.
 
-**Status (2026-12-19):** the math library [`pg-math`](../../libs/pg-math/README.md) the Monte Carlo engine [`pg-mc`](../../libs/pg-mc/README.md), the [grid editor and server](../../python/pgweb/README.md) and the [machine-learning database](../../python/pgdb/README.md) are built and tested on the desktop. AVX-512 code has not run on real hardware. Other modules are still plans. No tool in templib has been built or run.
+**Status (2026-12-19):** the math library [`pg-math`](../../libs/pg-math/README.md), the network kernels [`pg-grid`](../../libs/pg-grid/README.md), the Monte Carlo engine [`pg-mc`](../../libs/pg-mc/README.md), the [grid editor and server](../../python/pgweb/README.md) and the [machine-learning database](../../python/pgdb/README.md) are built and tested on the desktop. AVX-512 code has not run on real hardware. Other modules are still plans. No tool in templib has been built or run; tests read its MATPOWER case files when they are present.
 
 ## Read in this order
 
@@ -18,9 +18,11 @@ Start here before working on this repository.
 | [limitations.md](limitations.md) | Why no templib tool is used, with evidence and licences |
 | [interoperability.md](interoperability.md) | How the tools connect, conventions, test cases, offline reference use |
 | [libs/pg-math](../../libs/pg-math/README.md) | Math library: contents, accuracy, speed, limits, how to add a kernel |
+| [libs/pg-grid](../../libs/pg-grid/README.md) | Network kernels: power flow, outages, dispatch, stability, ratings, adequacy |
+| [python/pggrid](../../python/pggrid/README.md) | The same from Python, and import of MATPOWER cases |
 | [libs/pg-mc](../../libs/pg-mc/README.md) | Engine: what a step simulates, limits |
 | [python/pgweb](../../python/pgweb/README.md) | Editor, Python server and protobuf schema |
-| [python/pgdb](../../python/pgdb/README.md) | Database for machine learning: tables, indexes, caveats |
+| [python/pgdb](../../python/pgdb/README.md) | Database for machine learning, and the fitted trip model |
 | [benchmarks](../../benchmarks/README.md) | How to measure, and desktop results |
 | [plans/architecture.md](plans/architecture.md) | Modules, dependency rules, artifacts, milestones |
 | [plans/compute.md](plans/compute.md) | Alder Lake desktop and EPYC c8a.48xlarge |

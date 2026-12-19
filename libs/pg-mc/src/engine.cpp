@@ -14,6 +14,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "network.hpp"
 #include "pgmc/pgmc.h"
 #include "study.pb.hpp"
 
@@ -23,13 +24,13 @@ using Vec = std::vector<double>;
 using Bytes = std::vector<uint8_t>;
 // Scenarios per block. A block's arrays should fit in the L2 cache; otherwise threads compete for memory
 // bandwidth, and on the desktop more than four of them gain almost nothing. The choice depends on the study only.
-constexpr size_t SMALL_NETWORK = 512, SMALL_NETWORK_LANES = 128, LARGE_NETWORK_LANES = 32;
-constexpr size_t MAX_BUSES = 1000, MAX_ITEMS = 5000, MAX_DRIVERS = 64, MAX_STEPS = 8784;
+constexpr size_t SMALL_NETWORK = 512, SMALL_NETWORK_LANES = 128, LARGE_NETWORK = 4096, LARGE_NETWORK_LANES = 32, HUGE_NETWORK_LANES = 8;
+constexpr size_t MAX_BUSES = 20000, MAX_ITEMS = 50000, MAX_DRIVERS = 64, MAX_STEPS = 8784;
 constexpr double MAX_WORK = 2e11;  // scenarios * steps * elements
 constexpr int CASCADE_ROUNDS = 20;
 constexpr double MVA = 100;
 // Separate random streams; element ids use the low 28 bits.
-enum Stream : uint32_t { DRIVER = 1u << 28, GEN_STATE = 2u << 28, GEN_WEAR = 3u << 28, BRANCH_STATE = 4u << 28, BRANCH_WEAR_ = 5u << 28 };
+enum Stream : uint32_t { DRIVER = 1u << 28, GEN_STATE = 2u << 28, GEN_WEAR = 3u << 28, BRANCH_STATE = 4u << 28, BRANCH_WEAR_ = 5u << 28, BOOST = 6u << 28 };
 
 struct Invalid : std::runtime_error { using runtime_error::runtime_error; };
 struct Cancelled {};
@@ -43,8 +44,9 @@ struct Component {  // the reliability part of a generator or branch
   double log_rate, repair_rate, initial_wear, drift, sigma, wear_effect;
   std::vector<Effect> effects;
 };
-struct Branch { int from, to; double b, rating, trip; bool thermal; int ambient; double ambient_c, rise, decay, exponent; std::vector<Effect> effects; };
-struct Unit { int bus; double mw; std::vector<Effect> effects; double swing, peak; };
+struct Branch { int from, to; double b, shift, rating, trip; bool thermal; int ambient; double ambient_c, rise, decay, exponent; std::vector<Effect> effects; };
+struct Unit { int bus; double mw; std::vector<Effect> effects; double swing, peak, mvar; };
+struct Control { double voltage, qmin, qmax; bool holds; };  // a generator's reactive power
 struct Driver { uint32_t id; size_t place; double mean, swing, peak, sigma, b, start, shift; bool fixed; Vec observed; };
 struct Condition { uint32_t quantity; int element; bool at_least; double threshold; uint32_t when; };
 
@@ -56,6 +58,13 @@ struct Problem {
   uint64_t seed;
   std::vector<Branch> branches;
   std::vector<Unit> generators, loads;
+  std::vector<Control> controls;
+  std::vector<std::vector<uint32_t>> merit;  // generators by rising cost; those in one entry cost the same
+  Vec phase;                                 // injections that stand for the phase shifts
+  bool ac;
+  double boost;
+  std::vector<pgg::BranchY> admittance;      // with ac
+  Vec shunt;
   std::vector<Component> gen_parts, branch_parts;
   std::vector<Driver> drivers;          // observed ones first
   size_t observed = 0;
@@ -129,16 +138,17 @@ struct Problem {
     for (size_t i = 0; i < in.size(); ++i) {
       const pb::Condition &c = in[i];
       const std::string who = std::string(kind) + " " + std::to_string(i + 1);
-      require(c.quantity <= pb::BRANCH_WEAR && c.comparison <= pb::AT_MOST && c.when <= pb::LAST_STEP, who + ": unknown option");
+      require(c.quantity <= pb::VOLTAGE_COLLAPSE && c.comparison <= pb::AT_MOST && c.when <= pb::LAST_STEP, who + ": unknown option");
       Condition out{c.quantity, -1, c.comparison == pb::AT_LEAST, range(c.threshold, -1e12, 1e12, who + ": threshold"), c.when};
       switch (c.quantity) {
-        case pb::GENERATORS_OUT: case pb::BRANCHES_OUT: break;
-        case pb::UNSERVED_MW: if (c.element) out.element = find(bus_at, c.element, who); break;
+        case pb::GENERATORS_OUT: case pb::BRANCHES_OUT: case pb::VOLTAGE_COLLAPSE: break;
+        case pb::UNSERVED_MW: case pb::BUS_VOLTAGE: if (c.element) out.element = find(bus_at, c.element, who); break;
         case pb::DRIVER_VALUE: out.element = find(driver_at, c.element, who); break;
         case pb::GENERATOR_OUT: case pb::GENERATOR_WEAR: out.element = find(gen_at, c.element, who); break;
         default: out.element = find(branch_at, c.element, who);
       }
       require(c.quantity != pb::BRANCH_TEMPERATURE || branches[(size_t)out.element].thermal, who + ": this branch has no temperature model (rise is 0)");
+      require(ac || (c.quantity != pb::BUS_VOLTAGE && c.quantity != pb::VOLTAGE_COLLAPSE), who + " needs voltages; turn on AC power flow");
       conditions.push_back(out);
     }
   }
@@ -153,11 +163,15 @@ Problem::Problem(const pb::Study &s) {
   hours = range(run.hours_per_step, 1.0 / 60, 168, "Hours per step");
   start_hour = range(run.start_hour, 0, 8784, "Start hour");
   seed = run.seed;
+  ac = run.ac;
+  boost = range(run.failure_boost, 0, 1e6, "Failure boost");
+  require(boost == 0 || boost >= 1, "Failure boost must be 0 or at least 1");
+  if (boost == 0) boost = 1;
 
   require(!s.buses.empty(), "The network has no buses");
   bus_at = index(s.buses, "bus", MAX_BUSES);
   buses = s.buses.size();
-  for (const pb::Bus &b : s.buses) bus_ids.push_back(b.id);
+  for (const pb::Bus &b : s.buses) bus_ids.push_back(b.id), shunt.push_back(range(b.shunt_mvar, -1e6, 1e6, "Bus " + b.name + ": shunt") / MVA);
 
   index(s.drivers, "driver", MAX_DRIVERS);
   for (int pass = 0; pass < 2; ++pass)
@@ -191,9 +205,14 @@ Problem::Problem(const pb::Study &s) {
   chol_start = factor(start, " at the start");
 
   const auto branch_at = index(s.branches, "branch", MAX_ITEMS);
+  phase.assign(buses, 0);
   for (const pb::Branch &b : s.branches) {
     const std::string who = "Branch " + b.name;
-    Branch out{find(bus_at, b.from_bus, who), find(bus_at, b.to_bus, who), 1 / range(b.reactance_pu, 1e-6, 1e3, who + ": reactance"), range(b.rating_mw, 1e-3, 1e6, who + ": rating"),
+    const double x = range(b.reactance_pu, -1e3, 1e3, who + ": reactance"), ratio = b.tap_ratio == 0 ? 1 : range(b.tap_ratio, 0.1, 10, who + ": tap ratio");
+    require(std::fabs(x) >= 1e-6, who + ": reactance must not be 0");
+    const double shift = range(b.phase_shift_deg, -360, 360, who + ": phase shift") * (3.14159265358979323846 / 180);
+    admittance.push_back(pgg::two_port(range(b.resistance_pu, -1e3, 1e3, who + ": resistance"), x, range(b.charging_pu, -1e3, 1e3, who + ": charging"), ratio, shift));
+    Branch out{find(bus_at, b.from_bus, who), find(bus_at, b.to_bus, who), 1 / (x * ratio), shift, range(b.rating_mw, 0, 1e6, who + ": rating"),
                range(b.trip_loading, 0, 1e3, who + ": trip loading"), false, -1, 0, 0, 0, 0, effects(b.rating_effects, who + " rating")};
     require(out.from != out.to, who + " starts and ends at the same bus");
     const pb::Thermal &t = b.thermal;
@@ -207,19 +226,34 @@ Problem::Problem(const pb::Study &s) {
       out.exponent = range(t.exponent, 0.1, 4, who + ": thermal exponent");
     }
     branches.push_back(out);
+    phase[(size_t)out.from] += MVA * out.b * shift;
+    phase[(size_t)out.to] -= MVA * out.b * shift;
     branch_parts.push_back(component(b.id, b.reliability, who));
   }
   const auto gen_at = index(s.generators, "generator", MAX_ITEMS);
   for (const pb::Generator &g : s.generators) {
     const std::string who = "Generator " + g.name;
-    generators.push_back({find(bus_at, g.bus, who), range(g.capacity_mw, 0, 1e6, who + ": capacity"), effects(g.capacity_effects, who + " capacity"), 0, 0});
+    generators.push_back({find(bus_at, g.bus, who), range(g.capacity_mw, 0, 1e6, who + ": capacity"), effects(g.capacity_effects, who + " capacity"), 0, 0, 0});
+    const double voltage = g.voltage_pu == 0 ? 1 : range(g.voltage_pu, 0.5, 1.5, who + ": voltage");
+    const double least = range(g.min_mvar, -1e6, 1e6, who + ": lowest reactive power"), most = range(g.max_mvar, -1e6, 1e6, who + ": highest reactive power");
+    require(least <= most, who + ": the lowest reactive power is above the highest");
+    const bool free = least == 0 && most == 0;
+    controls.push_back({voltage, free ? -1e9 : least / MVA, free ? 1e9 : most / MVA, !g.no_voltage_control});
+    range(g.cost_per_mwh, -1e6, 1e6, who + ": cost");
     gen_parts.push_back(component(g.id, g.reliability, who));
+  }
+  std::vector<uint32_t> order(generators.size());
+  std::iota(order.begin(), order.end(), 0u);
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t x, uint32_t y) { return s.generators[x].cost_per_mwh < s.generators[y].cost_per_mwh; });
+  for (size_t i = 0; i < order.size(); ++i) {
+    if (!i || s.generators[order[i]].cost_per_mwh != s.generators[order[i - 1]].cost_per_mwh) merit.emplace_back();
+    merit.back().push_back(order[i]);
   }
   index(s.loads, "load", MAX_ITEMS);
   for (const pb::Load &l : s.loads) {
     const std::string who = "Load " + l.name;
     loads.push_back({find(bus_at, l.bus, who), range(l.demand_mw, 0, 1e6, who + ": demand"), effects(l.demand_effects, who + " demand"),
-                     range(l.daily_swing, -1, 1, who + ": daily swing"), range(l.peak_hour, 0, 24, who + ": peak hour")});
+                     range(l.daily_swing, -1, 1, who + ": daily swing"), range(l.peak_hour, 0, 24, who + ": peak hour"), range(l.demand_mvar, -1e6, 1e6, who + ": reactive demand")});
   }
   read_conditions(s.targets, "Target", branch_at, gen_at);
   targets = conditions.size();
@@ -227,7 +261,7 @@ Problem::Problem(const pb::Study &s) {
   read_conditions(s.givens, "Given", branch_at, gen_at);
   need_network = !branches.empty() || !loads.empty();
   keep_driver_series = n * steps <= 4096;
-  require((double)scenarios * (double)steps * (double)(buses + branches.size() + generators.size() + loads.size() + n) <= MAX_WORK,
+  require((double)scenarios * (double)steps * (double)(buses + branches.size() + generators.size() + loads.size() + n) * (ac ? 20 : 1) <= MAX_WORK,
           "This run is too large. Use fewer scenarios or steps.");
 }
 
@@ -236,70 +270,59 @@ Problem::Problem(const pb::Study &s) {
 // Bus angles for one set of open branches. Without losing connection, opening branches changes the intact
 // network's solution X q by a term of low rank (the Woodbury identity):
 //   angles = X q + W M^-1 A' X q,   W = X A,   M = diag(1/b) - A' X A
-// where A has one column per open branch. If the network splits, it is solved again from scratch.
+// where A has one column per open branch. If the network splits, its matrix is factored again.
 struct Topology {
   std::vector<int> island;  // per bus
   int islands = 0;
-  bool corrected = false;   // use the intact inverse with the correction below
+  bool corrected = false;   // use the intact factors with the correction below
   std::vector<size_t> open;
   Vec w, m;                 // W: buses x open; M^-1 is kept as a factor
   std::vector<size_t> pivot;
-  Vec inverse;              // otherwise: angles = inverse * injections, one reference bus per island
+  std::vector<size_t> reference;  // one bus per island, at angle 0
+  pgg::SparseLU lu;               // otherwise
+  size_t numbers() const { return w.size() + m.size() + 2 * lu.entries() + island.size(); }
+
+  void solve(double *q, size_t lanes, size_t stride, Vec &work) const {
+    for (size_t r : reference) std::fill_n(q + r * stride, lanes, 0.0);
+    lu.solve(q, lanes, stride, work);
+  }
 };
 constexpr size_t MAX_CORRECTION = 32;
 
 std::unique_ptr<Topology> solve_topology(const Problem &p, const std::string &out, const Topology *intact) {
   auto t = std::make_unique<Topology>();
-  const size_t n = p.buses;
-  std::vector<int> root(n);
-  std::iota(root.begin(), root.end(), 0);
-  const auto find = [&](int i) { while (root[(size_t)i] != i) i = root[(size_t)i] = root[(size_t)root[(size_t)i]]; return i; };
-  for (size_t k = 0; k < p.branches.size(); ++k) {
-    if (out[k]) { t->open.push_back(k); continue; }
-    const int x = find(p.branches[k].from), y = find(p.branches[k].to);
-    root[(size_t)std::max(x, y)] = std::min(x, y);  // the root is the island's lowest bus
+  const size_t n = p.buses, count = p.branches.size();
+  std::vector<int32_t> from(count), to(count);
+  Vec y(count);
+  Bytes on(count);
+  for (size_t k = 0; k < count; ++k) {
+    from[k] = p.branches[k].from; to[k] = p.branches[k].to; y[k] = p.branches[k].b; on[k] = !out[k];
+    if (out[k]) t->open.push_back(k);
   }
-  t->island.resize(n);
-  for (size_t i = 0; i < n; ++i) {
-    const size_t r = (size_t)find((int)i);
-    if (r == i) t->island[i] = t->islands++; else t->island[i] = t->island[r];
-  }
+  t->islands = pgg::islands(n, count, from.data(), to.data(), on.data(), t->island);
   const size_t k = t->open.size();
   if (intact && t->islands == intact->islands && k <= MAX_CORRECTION) {
     t->corrected = true;
-    t->w.resize(n * k);
+    t->w.assign(n * k, 0);
     t->m.resize(k * k);
     t->pivot.resize(k);
-    for (size_t c = 0; c < k; ++c) {
-      const Branch &br = p.branches[t->open[c]];
-      for (size_t i = 0; i < n; ++i) t->w[i * k + c] = intact->inverse[i * n + (size_t)br.from] - intact->inverse[i * n + (size_t)br.to];
-    }
+    if (!k) return t;
+    for (size_t c = 0; c < k; ++c) t->w[(size_t)from[t->open[c]] * k + c] += 1, t->w[(size_t)to[t->open[c]] * k + c] -= 1;
+    Vec work;
+    intact->solve(t->w.data(), k, k, work);
     for (size_t r = 0; r < k; ++r) {
       const Branch &br = p.branches[t->open[r]];
       for (size_t c = 0; c < k; ++c) t->m[r * k + c] = (r == c ? 1 / br.b : 0) - (t->w[(size_t)br.from * k + c] - t->w[(size_t)br.to * k + c]);
     }
-    if (k == 0 || pgm_dgetrf(k, t->m.data(), k, t->pivot.data()) == 0) return t;
+    if (pgm_dgetrf(k, t->m.data(), k, t->pivot.data()) == 0) return t;
     t->corrected = false;
+    t->w.clear();
   }
-  Vec a(n * n, 0);
-  for (size_t e = 0; e < p.branches.size(); ++e) {
-    if (out[e]) continue;
-    const Branch &br = p.branches[e];
-    const size_t f = (size_t)br.from, g = (size_t)br.to;
-    a[f * n + f] += br.b; a[g * n + g] += br.b;
-    a[f * n + g] -= br.b; a[g * n + f] -= br.b;
-  }
-  for (size_t i = 0; i < n; ++i)
-    if ((size_t)find((int)i) == i) {
-      for (size_t j = 0; j < n; ++j) a[i * n + j] = a[j * n + i] = 0;
-      a[i * n + i] = 1;
-    }
-  t->inverse.assign(n * n, 0);
-  for (size_t i = 0; i < n; ++i) t->inverse[i * n + i] = 1;
-  if (pgm_dpotrf(n, a.data(), n)) throw std::runtime_error("network matrix is not positive definite");
-  pgm_dpotrs(n, n, a.data(), n, t->inverse.data(), n);
-  for (size_t i = 0; i < n; ++i)
-    if ((size_t)find((int)i) == i) for (size_t j = 0; j < n; ++j) t->inverse[i * n + j] = t->inverse[j * n + i] = 0;
+  Bytes fixed(n, 0), met((size_t)t->islands, 0);
+  for (size_t i = 0; i < n; ++i) if (!met[(size_t)t->island[i]]) met[(size_t)t->island[i]] = fixed[i] = 1, t->reference.push_back(i);
+  const pgg::Csr a = pgg::dc_matrix(n, count, from.data(), to.data(), y.data(), on.data(), fixed);
+  if (intact) t->lu = intact->lu;  // the same pattern and pivot order
+  if (!(intact && t->lu.refactor(a.val.data())) && !t->lu.factor(a)) throw std::runtime_error("The network equations have no unique solution; check the reactances");
   return t;
 }
 
@@ -307,21 +330,21 @@ std::unique_ptr<Topology> solve_topology(const Problem &p, const std::string &ou
 
 struct Pair { double w = 0, w2 = 0; uint64_t n = 0; void add(double x) { w += x; w2 += x * x; ++n; } void add(const Pair &o) { w += o.w; w2 += o.w2; n += o.n; } };
 struct Tally {
-  Pair given, joint, unserved;
+  Pair all, given, joint, unserved, collapse;
   std::vector<Pair> targets;
   double weight = 0, weight2 = 0, largest = 0, unserved_mwh = 0;
-  Vec joint_by_step, peak, overload, branch_out, gen_out, bus_mwh, driver_sum, driver_square;
+  Vec voltage, joint_by_step, peak, overload, branch_out, gen_out, bus_mwh, driver_sum, driver_square;
   uint64_t limit_hits = 0;
 
   explicit Tally(const Problem &p)
-      : targets(p.targets), joint_by_step(p.steps), peak(p.branches.size()), overload(p.branches.size()), branch_out(p.branches.size()), gen_out(p.generators.size()),
+      : targets(p.targets), voltage(p.ac ? p.buses : 0), joint_by_step(p.steps), peak(p.branches.size()), overload(p.branches.size()), branch_out(p.branches.size()), gen_out(p.generators.size()),
         bus_mwh(p.buses), driver_sum(p.keep_driver_series ? p.drivers.size() * p.steps : 0), driver_square(driver_sum.size()) {}
   void add(const Tally &o) {
-    given.add(o.given); joint.add(o.joint); unserved.add(o.unserved);
+    all.add(o.all); given.add(o.given); joint.add(o.joint); unserved.add(o.unserved); collapse.add(o.collapse);
     for (size_t i = 0; i < targets.size(); ++i) targets[i].add(o.targets[i]);
     weight += o.weight; weight2 += o.weight2; unserved_mwh += o.unserved_mwh; limit_hits += o.limit_hits;
     largest = std::max(largest, o.largest);
-    Vec Tally::*const sums[] = {&Tally::joint_by_step, &Tally::peak, &Tally::overload, &Tally::branch_out, &Tally::gen_out, &Tally::bus_mwh, &Tally::driver_sum, &Tally::driver_square};
+    Vec Tally::*const sums[] = {&Tally::voltage, &Tally::joint_by_step, &Tally::peak, &Tally::overload, &Tally::branch_out, &Tally::gen_out, &Tally::bus_mwh, &Tally::driver_sum, &Tally::driver_square};
     for (auto m : sums) for (size_t i = 0; i < (this->*m).size(); ++i) (this->*m)[i] += (o.*m)[i];
   }
 };
@@ -339,7 +362,13 @@ template <size_t LANES> class Worker {
   Bytes gen_out, branch_out, gen_ever, branch_ever;
   Vec gen_wear, branch_wear;
   Vec capacity, demand, rating, loading, peak, highest, temperature, unserved, bus_unserved, bus_mwh, total_unserved;
-  Vec a, b, c, u, injection, angle, island_need, island_have;
+  Vec a, b, c, u, injection, angle, island_need, island_have, left, work;
+  Vec log_boost, change_ratio;                 // failure importance sampling
+  Bytes boosted;
+  pgg::AcSolver solver;                        // the rest: voltages, with ac
+  Vec reactive, voltage, lowest, least, collapsed, output, bus_p, bus_q, qmin, qmax, vm, va, vp;
+  std::vector<pgg::Bus> type;
+  Bytes closed, collapse_ever;
   Vec series;
   Bytes step_joint, holds;                     // holds: [condition][lane], running ANY or EVERY
   const Topology *intact;                      // shared by all threads
@@ -416,7 +445,12 @@ template <size_t LANES> class Worker {
     pgm_dexpm1(lanes, b.data(), b.data());
     pgm_duniform(p.seed, first, lanes, (uint32_t)step, state_stream | m.id, u.data());
     for (size_t l = 0; l < lanes; ++l) {
-      const double change = -b[l] * (out[l] ? m.repair_rate : a[l]) / (a[l] + m.repair_rate);
+      double change = -b[l] * (out[l] ? m.repair_rate : a[l]) / (a[l] + m.repair_rate);
+      if (p.boost > 1 && !out[l] && change < 0.5) {
+        const double more = std::min(0.5, p.boost * change), used = boosted[l] ? more : change;
+        change_ratio[l] *= change <= 0 ? 1 : u[l] < used ? more / change : (1 - more) / (1 - change);
+        change = used;
+      }
       out[l] ^= u[l] < change;
     }
   }
@@ -432,7 +466,7 @@ template <size_t LANES> class Worker {
     if (it == cache.end()) {
       if (cached > (64u << 20) / sizeof(double)) cache.clear(), cached = 0;
       it = cache.emplace(open, solve_topology(p, open, intact)).first;
-      cached += it->second->inverse.size() + it->second->w.size() + it->second->m.size() + nb + nbr;
+      cached += it->second->numbers() + nbr;
     }
     return *it->second;
   }
@@ -462,12 +496,87 @@ template <size_t LANES> class Worker {
         q[j] = missing - d;
       }
     }
-    for (size_t i = 0; i < ng; ++i) {  // generators share the served demand in proportion to capacity
-      const size_t bus = (size_t)p.generators[i].bus, s = (size_t)t.island[bus];
-      for (size_t j = 0; j < g; ++j) {
-        const double have = island_have[s * g + j];
-        if (have > 0 && !gen_out[i * LANES + group[j]]) injection[bus * stride + at + j] += capacity[i * LANES + group[j]] * std::min(1.0, island_need[s * g + j] / have);
+    // The cheapest generators serve the demand first; those of equal cost share it in proportion to capacity.
+    for (const std::vector<uint32_t> &tier : p.merit) {
+      const auto each = [&](auto f) {
+        for (uint32_t i : tier) {
+          const size_t bus = (size_t)p.generators[i].bus, s = (size_t)t.island[bus] * g;
+          for (size_t j = 0; j < g; ++j) if (!gen_out[i * LANES + group[j]]) f(i, bus, s + j, j, capacity[i * LANES + group[j]]);
+        }
+      };
+      if (p.merit.size() > 1) {
+        for (uint32_t i : tier) std::fill_n(&island_have[(size_t)t.island[(size_t)p.generators[i].bus] * g], g, 0.0);
+        each([&](size_t, size_t, size_t s, size_t, double mw) { island_have[s] += mw; });
       }
+      each([&](size_t i, size_t bus, size_t s, size_t j, double mw) {
+        const double used = island_have[s] > 0 ? mw * std::min(1.0, island_need[s] / island_have[s]) : 0;
+        injection[bus * stride + at + j] += used;
+        if (p.ac) output[i * LANES + group[j]] = used;
+      });
+      if (p.merit.size() > 1)
+        for (uint32_t i : tier) {  // what is left for the next ones; an island counts once
+          double *have = &island_have[(size_t)t.island[(size_t)p.generators[i].bus] * g], *need = &island_need[(size_t)t.island[(size_t)p.generators[i].bus] * g];
+          for (size_t j = 0; j < g; ++j) need[j] = std::max(0.0, need[j] - have[j]), have[j] = 0;
+        }
+    }
+    if (p.ac) for (size_t i = 0; i < nb; ++i) for (size_t j = 0; j < g; ++j) bus_p[i * LANES + group[j]] = injection[i * stride + at + j] / MVA;
+    for (size_t i = 0; i < nb; ++i) if (p.phase[i] != 0) for (size_t j = 0; j < g; ++j) injection[i * stride + at + j] += p.phase[i];
+    for (size_t k : t.open) {
+      const Branch &br = p.branches[k];
+      if (br.shift != 0) for (size_t j = 0; j < g; ++j) injection[(size_t)br.from * stride + at + j] -= MVA * br.b * br.shift, injection[(size_t)br.to * stride + at + j] += MVA * br.b * br.shift;
+    }
+    for (size_t i = 0; i < nb; ++i) for (size_t j = 0; j < g; ++j) injection[i * stride + at + j] /= MVA;
+  }
+  // Voltages of one lane, starting from its DC angles.
+  void solve_voltages(const Topology &t, size_t l, size_t column, size_t stride) {
+    std::fill(type.begin(), type.end(), pgg::Bus::PQ);
+    std::fill(vm.begin(), vm.end(), 1.0);
+    std::fill(qmin.begin(), qmin.end(), 0.0);
+    std::fill(qmax.begin(), qmax.end(), 0.0);
+    std::fill(left.begin(), left.end(), 0.0);  // generation per bus
+    std::vector<int> reference((size_t)t.islands, -1);
+    for (size_t i = 0; i < nb; ++i) {
+      const double d = demand[i * LANES + l];
+      bus_q[i] = -reactive[i * LANES + l] * (d > 0 ? 1 - bus_unserved[i * LANES + l] / d : 1) / MVA;
+      vp[i] = bus_p[i * LANES + l];
+      va[i] = angle[i * stride + column];
+    }
+    for (size_t i = 0; i < ng; ++i) {
+      if (gen_out[i * LANES + l] || !(capacity[i * LANES + l] > 0)) continue;
+      const size_t bus = (size_t)p.generators[i].bus;
+      const Control &c = p.controls[i];
+      left[bus] += output[i * LANES + l] + 1e-9;
+      if (!c.holds) continue;
+      if (type[bus] != pgg::Bus::PV) type[bus] = pgg::Bus::PV, vm[bus] = c.voltage;
+      qmin[bus] += c.qmin;
+      qmax[bus] += c.qmax;
+    }
+    // The reference bus covers the losses: the one that generates most, if possible with voltage control.
+    for (size_t i = 0; i < nb; ++i) {
+      int &r = reference[(size_t)t.island[i]];
+      if (left[i] <= 0) continue;
+      const bool holds = type[i] == pgg::Bus::PV, before = r >= 0 && type[(size_t)r] == pgg::Bus::PV;
+      if (r < 0 || (holds && !before) || (holds == before && left[i] > left[(size_t)r])) r = (int)i;
+    }
+    for (size_t i = 0; i < nb; ++i) if (reference[(size_t)t.island[i]] < 0) type[i] = pgg::Bus::DEAD;
+    for (int r : reference) if (r >= 0) type[(size_t)r] = pgg::Bus::REF;
+    for (size_t k = 0; k < nbr; ++k) closed[k] = !branch_out[k * LANES + l];
+    solver.set_branches(closed.data());
+    const bool solved = solver.solve(vp.data(), bus_q.data(), qmin.data(), qmax.data(), true, 1e-8, type.data(), vm.data(), va.data(), nullptr, nullptr) >= 0;
+    if (!solved) collapsed[l] = 1;
+    double worst = 1e9;
+    for (size_t i = 0; i < nb; ++i) {
+      double &v = voltage[i * LANES + l];
+      v = solved ? vm[i] : 0;
+      if (type[i] != pgg::Bus::DEAD) worst = std::min(worst, v);
+    }
+    lowest[l] = worst == 1e9 ? 0 : worst;
+    for (size_t k = 0; solved && k < nbr; ++k) {  // without a solution, the DC loading stays
+      const double limit = rating[k * LANES + l];
+      if (!closed[k] || !(limit > 0)) continue;
+      double f[4];
+      solver.flow(k, vm.data(), va.data(), f);
+      loading[k * LANES + l] = MVA * std::sqrt(std::max(f[0] * f[0] + f[1] * f[1], f[2] * f[2] + f[3] * f[3])) / limit;
     }
   }
   void correct(const Topology &t, size_t g, size_t at, size_t stride) {
@@ -481,17 +590,22 @@ template <size_t LANES> class Worker {
     pgm_dgetrs(k, g, t.m.data(), k, t.pivot.data(), y.data(), g);
     pgm_dgemm(0, 0, nb, g, k, 1, t.w.data(), k, y.data(), g, 1, &angle[at], stride);
   }
-  void measure(const std::vector<uint32_t> &group, size_t at, size_t stride) {
+  void measure(const Topology &t, const std::vector<uint32_t> &group, size_t at, size_t stride) {
     for (size_t k = 0; k < nbr; ++k) {
       const Branch &br = p.branches[k];
       const double *f = &angle[(size_t)br.from * stride + at], *e = &angle[(size_t)br.to * stride + at], *limit = row(rating, k);
-      double *load = row(loading, k), *top = row(peak, k);
+      double *load = row(loading, k);
       const uint8_t *open = row(branch_out, k);
       for (size_t j = 0; j < group.size(); ++j) {
         const size_t l = group[j];
-        load[l] = open[l] ? 0 : std::fabs(MVA * br.b * (f[j] - e[j])) / limit[l];
-        top[l] = std::max(top[l], load[l]);
+        load[l] = open[l] || !(limit[l] > 0) ? 0 : std::fabs(MVA * br.b * (f[j] - e[j] - br.shift)) / limit[l];
       }
+    }
+    if (p.ac) for (size_t j = 0; j < group.size(); ++j) solve_voltages(t, group[j], at + j, stride);
+    for (size_t k = 0; k < nbr; ++k) {
+      const double *load = row(loading, k);
+      double *top = row(peak, k);
+      for (uint32_t l : group) top[l] = std::max(top[l], load[l]);
     }
   }
 
@@ -499,11 +613,14 @@ template <size_t LANES> class Worker {
     for (size_t k = 0; k < nbr; ++k) scale(p.branches[k].effects, p.branches[k].rating, 0.01, row(rating, k));
     for (size_t i = 0; i < ng; ++i) scale(p.generators[i].effects, p.generators[i].mw, 0, row(capacity, i));
     std::fill(demand.begin(), demand.end(), 0.0);
+    std::fill(reactive.begin(), reactive.end(), 0.0);
+    std::fill(collapsed.begin(), collapsed.end(), 0.0);
     for (const Unit &d : p.loads) {
       std::fill_n(a.data(), lanes, 1 + d.swing * cycle(hour(), d.peak));
       add_effects(d.effects, a.data());
       double *out = row(demand, (size_t)d.bus);
       for (size_t l = 0; l < lanes; ++l) out[l] += d.mw * std::max(0.0, a[l]);
+      if (p.ac && d.mvar != 0) for (size_t l = 0; l < lanes; ++l) reactive[(size_t)d.bus * LANES + l] += d.mvar * std::max(0.0, a[l]);
     }
     std::fill(peak.begin(), peak.end(), 0.0);
     std::vector<uint32_t> todo(lanes), next;
@@ -519,7 +636,7 @@ template <size_t LANES> class Worker {
         if (fresh) groups.push_back({open, {}});
         groups[it->second].second.push_back(l);
       }
-      // Lanes whose network is still connected share one large multiplication by the intact inverse.
+      // Lanes whose network is still connected are solved together with the intact factors.
       size_t shared = 0;
       const size_t stride = todo.size();
       std::vector<std::pair<const std::vector<uint32_t> *, std::pair<size_t, std::string>>> joined;
@@ -533,10 +650,12 @@ template <size_t LANES> class Worker {
         }
       }
       if (shared && nbr) {
-        pgm_dgemm(0, 0, nb, shared, nb, 1 / MVA, intact->inverse.data(), nb, injection.data(), stride, 0, angle.data(), stride);
+        std::copy_n(injection.data(), nb * stride, angle.data());
+        intact->solve(angle.data(), shared, stride, work);
         for (const auto &[group, where] : joined) {
-          correct(topology(where.second), group->size(), where.first, stride);
-          measure(*group, where.first, stride);
+          const Topology &t = topology(where.second);
+          correct(t, group->size(), where.first, stride);
+          measure(t, *group, where.first, stride);
         }
       }
       for (const auto &[key, group] : groups) {
@@ -545,8 +664,9 @@ template <size_t LANES> class Worker {
         if (t.corrected) continue;
         const size_t g = group.size();
         dispatch(t, group, 0, g);
-        pgm_dgemm(0, 0, nb, g, nb, 1 / MVA, t.inverse.data(), nb, injection.data(), g, 0, angle.data(), g);
-        measure(group, 0, g);
+        std::copy_n(injection.data(), nb * g, angle.data());
+        t.solve(angle.data(), g, g, work);
+        measure(t, group, 0, g);
       }
       // Protection opens overloaded branches, which moves their flow elsewhere.
       next.clear();
@@ -590,6 +710,8 @@ template <size_t LANES> class Worker {
       case pb::BRANCHES_OUT: { int n = 0; for (size_t i = 0; i < nbr; ++i) n += branch_out[i * LANES + l]; return n; }
       case pb::UNSERVED_MW: return q.element < 0 ? total_unserved[l] : bus_unserved[at];
       case pb::DRIVER_VALUE: return value[at];
+      case pb::BUS_VOLTAGE: return q.element < 0 ? lowest[l] : voltage[at];
+      case pb::VOLTAGE_COLLAPSE: return collapsed[l];
       case pb::GENERATOR_WEAR: return gen_wear[at];
       default: return branch_wear[at];
     }
@@ -611,21 +733,31 @@ template <size_t LANES> class Worker {
     for (size_t i = 0; i < nbr * LANES; ++i) highest[i] = std::max(highest[i], peak[i]), branch_ever[i] |= branch_out[i];
     for (size_t i = 0; i < ng * LANES; ++i) gen_ever[i] |= gen_out[i];
     pgm_daxpy(nb * LANES, p.hours, bus_unserved.data(), bus_mwh.data());
+    for (size_t i = 0; i < voltage.size(); ++i) least[i] = std::min(least[i], voltage[i]);
+    for (size_t l = 0; l < lanes; ++l) collapse_ever[l] |= collapsed[l] != 0;
     if (p.keep_driver_series) std::copy_n(value.data(), nd * LANES, series.data() + step * nd * LANES);
   }
 
  public:
-  Worker(const Problem &q, const Topology &whole, const volatile int32_t *stop)
+  Worker(const Problem &q, const Topology &whole, const pgg::AcSolver &ready, const volatile int32_t *stop)
       : p(q), nd(q.drivers.size()), nb(q.buses), nbr(q.branches.size()), ng(q.generators.size()), cancel(stop), input(nd * LANES), deviation(nd * LANES), value(nd * LANES), logw(LANES),
         gen_out(ng * LANES), branch_out(nbr * LANES), gen_ever(ng * LANES), branch_ever(nbr * LANES), gen_wear(ng * LANES), branch_wear(nbr * LANES), capacity(ng * LANES),
         demand(nb * LANES), rating(nbr * LANES), loading(nbr * LANES), peak(nbr * LANES), highest(nbr * LANES), temperature(nbr * LANES), bus_unserved(nb * LANES),
         bus_mwh(nb * LANES), total_unserved(LANES), a(LANES), b(LANES), c(LANES), u(LANES), injection(nb * LANES), angle(nb * LANES), island_need(nb * LANES),
-        island_have(nb * LANES), series(q.keep_driver_series ? nd * q.steps * LANES : 0), step_joint(q.steps * LANES), holds(q.conditions.size() * LANES), intact(&whole) {}
+        island_have(nb * LANES), left(nb), log_boost(LANES), change_ratio(LANES), boosted(LANES), solver(ready), reactive(q.ac ? nb * LANES : 0), voltage(reactive.size()),
+        lowest(LANES), least(reactive.size()), collapsed(LANES), output(q.ac ? ng * LANES : 0), bus_p(reactive.size()), bus_q(nb), qmin(nb), qmax(nb), vm(nb), va(nb), vp(nb), type(nb), closed(nbr),
+        collapse_ever(LANES), series(q.keep_driver_series ? nd * q.steps * LANES : 0), step_joint(q.steps * LANES), holds(q.conditions.size() * LANES), intact(&whole) {}
 
   void run(size_t block, Tally &t) {
     first = (uint64_t)block * LANES;
     lanes = std::min(LANES, p.scenarios - block * LANES);
-    for (Vec *v : {&logw, &highest, &temperature, &bus_unserved, &bus_mwh, &total_unserved, &peak, &loading, &deviation}) std::fill(v->begin(), v->end(), 0.0);
+    for (Vec *v : {&logw, &highest, &temperature, &bus_unserved, &bus_mwh, &total_unserved, &peak, &loading, &deviation, &log_boost, &collapsed}) std::fill(v->begin(), v->end(), 0.0);
+    std::fill(least.begin(), least.end(), 1e9);
+    std::fill(collapse_ever.begin(), collapse_ever.end(), (uint8_t)0);
+    if (p.boost > 1) {
+      pgm_duniform(p.seed, first, lanes, 0, BOOST, u.data());
+      for (size_t l = 0; l < lanes; ++l) boosted[l] = u[l] < 0.5;
+    }
     std::fill(gen_ever.begin(), gen_ever.end(), (uint8_t)0);
     std::fill(branch_ever.begin(), branch_ever.end(), (uint8_t)0);
     const auto reset = [](const std::vector<Component> &parts, Bytes &out, Vec &wear) {
@@ -641,17 +773,22 @@ template <size_t LANES> class Worker {
     for (step = 0; step < p.steps; ++step) {
       if (cancel && *cancel) throw Cancelled{};
       step_drivers();
+      std::fill(change_ratio.begin(), change_ratio.end(), 1.0);
       for (size_t i = 0; i < ng; ++i) step_component(p.gen_parts[i], row(gen_out, i), row(gen_wear, i), GEN_STATE, GEN_WEAR);
       for (size_t i = 0; i < nbr; ++i) step_component(p.branch_parts[i], row(branch_out, i), row(branch_wear, i), BRANCH_STATE, BRANCH_WEAR_);
+      if (p.boost > 1) for (size_t l = 0; l < lanes; ++l) log_boost[l] += std::log(change_ratio[l]);
       if (p.need_network) solve_network(t);
       step_temperature();
       observe();
     }
 
     pgm_dexp(lanes, logw.data(), c.data());
+    // Both halves of the samples are one mixture, so a weight is never above 2 (the balance heuristic).
+    if (p.boost > 1) for (size_t l = 0; l < lanes; ++l) c[l] *= 2 / (1 + std::exp(std::min(700.0, log_boost[l])));
     for (size_t l = 0; l < lanes; ++l) {
       bool given = true, joint = true;
       for (size_t i = p.targets; i < p.conditions.size(); ++i) given &= holds[i * LANES + l] != 0;
+      t.all.add(c[l]);
       if (!given) { c[l] = 0; continue; }
       const double w = c[l];
       t.given.add(w);
@@ -664,6 +801,7 @@ template <size_t LANES> class Worker {
         if (held) t.targets[i].add(w);
       }
       if (joint) t.joint.add(w);
+      if (collapse_ever[l]) t.collapse.add(w);
       double mwh = 0;
       for (size_t i = 0; i < nb; ++i) mwh += bus_mwh[i * LANES + l];
       if (mwh > 1e-9) t.unserved.add(w);
@@ -672,6 +810,10 @@ template <size_t LANES> class Worker {
     const auto flags = [&](const uint8_t *x) { double s = 0; for (size_t l = 0; l < lanes; ++l) s += x[l] ? c[l] : 0; return s; };
     for (size_t k = 0; k < p.steps; ++k) t.joint_by_step[k] += flags(row(step_joint, k));
     for (size_t i = 0; i < nb; ++i) t.bus_mwh[i] += pgm_ddot(lanes, c.data(), row(bus_mwh, i));
+    if (p.ac) {  // a collapse has no voltage to average
+      for (size_t l = 0; l < lanes; ++l) a[l] = collapse_ever[l] ? 0 : c[l];
+      for (size_t i = 0; i < nb; ++i) t.voltage[i] += pgm_ddot(lanes, a.data(), row(least, i));
+    }
     for (size_t i = 0; i < ng; ++i) t.gen_out[i] += flags(row(gen_ever, i));
     for (size_t i = 0; i < nbr; ++i) {
       t.branch_out[i] += flags(row(branch_ever, i));
@@ -693,22 +835,30 @@ template <size_t LANES> class Worker {
 
 // --- estimates ------------------------------------------------------------------------------------------
 
-// With givens this is a ratio of two weighted means; without, the plain importance-sampling mean.
-pb::Estimate ratio(const Problem &p, const Pair &event, const Pair &given, double effective) {
+// An unconditional probability. The weights average 1 in truth, so how far these samples miss 1 tells how far the
+// event's share is likely to be off too (a control variate). Without weights this is the plain share.
+pb::Estimate share(const Pair &event, const Pair &all) {
   pb::Estimate e;
-  const double n = (double)p.scenarios;
+  const double n = (double)all.n, mean = all.w / n, p = event.w / n;
+  const double spread = all.w2 / n - mean * mean, together = event.w2 / n - p * mean, slope = spread > 1e-12 ? together / spread : 0;
   e.events = (uint32_t)event.n;
-  double variance;
+  e.probability = std::min(1.0, std::max(0.0, p - slope * (mean - 1)));
+  e.standard_error = std::sqrt(std::max(0.0, event.w2 / n - p * p - slope * together) / n);
+  return e;
+}
+
+// With givens this is a ratio of two weighted means.
+pb::Estimate ratio(const Problem &p, const Pair &event, const Pair &given, const Pair &all, double effective) {
+  pb::Estimate e;
+  e.events = (uint32_t)event.n;
   if (p.conditions.size() > p.targets) {
     if (given.w <= 0) { e.upper_95 = 1; return e; }
     const double q = event.w / given.w;
     e.probability = q;
-    variance = (event.w2 * (1 - 2 * q) + q * q * given.w2) / (given.w * given.w);
+    e.standard_error = std::sqrt(std::max(0.0, event.w2 * (1 - 2 * q) + q * q * given.w2)) / given.w;
   } else {
-    e.probability = event.w / n;
-    variance = (event.w2 / n - e.probability * e.probability) / n;
+    e = share(event, all);
   }
-  e.standard_error = std::sqrt(std::max(0.0, variance));
   if (!event.n) e.upper_95 = effective > 0 ? std::min(1.0, 3 / effective) : 1;
   return e;
 }
@@ -716,12 +866,10 @@ pb::Estimate ratio(const Problem &p, const Pair &event, const Pair &given, doubl
 pb::Result summarize(const Problem &p, const Tally &t) {
   pb::Result r;
   const double w = t.weight, ess = t.weight2 > 0 ? w * w / t.weight2 : 0;
-  r.joint = ratio(p, t.joint, t.given, ess);
-  for (const Pair &x : t.targets) r.targets.push_back(ratio(p, x, t.given, ess));
-  r.given.events = (uint32_t)t.given.n;
-  r.given.probability = t.given.w / (double)p.scenarios;
+  r.joint = ratio(p, t.joint, t.given, t.all, ess);
+  for (const Pair &x : t.targets) r.targets.push_back(ratio(p, x, t.given, t.all, ess));
+  r.given = share(t.given, t.all);
   if (p.conditions.size() > p.targets) {
-    r.given.standard_error = std::sqrt(std::max(0.0, (t.given.w2 / (double)p.scenarios - r.given.probability * r.given.probability) / (double)p.scenarios));
     if (!t.given.n) r.given.upper_95 = std::min(1.0, 3.0 / (double)p.scenarios);
   } else {
     r.given.probability = 1;
@@ -750,6 +898,7 @@ pb::Result summarize(const Problem &p, const Tally &t) {
     pb::BusResult b;
     b.id = p.bus_ids[i];
     b.expected_unserved_mwh = t.bus_mwh[i] / w;
+    if (p.ac && t.collapse.n < t.given.n) b.mean_lowest_voltage = t.voltage[i] / (w - t.collapse.w);
     r.buses.push_back(b);
   }
   if (p.keep_driver_series) {
@@ -765,8 +914,27 @@ pb::Result summarize(const Problem &p, const Tally &t) {
     }
   }
   r.expected_unserved_mwh = t.unserved_mwh / w;
-  r.unserved = ratio(p, t.unserved, t.given, ess);
+  r.unserved = ratio(p, t.unserved, t.given, t.all, ess);
+  if (p.ac) r.collapse = ratio(p, t.collapse, t.given, t.all, ess);
   return r;
+}
+
+// A solver whose pivot order is settled by the unloaded network, so that every thread computes the same numbers.
+pgg::AcSolver prepare(const Problem &p) {
+  std::vector<int32_t> from, to;
+  for (const Branch &b : p.branches) from.push_back(b.from), to.push_back(b.to);
+  pgg::AcSolver solver(p.buses, from, to, p.admittance, Vec(p.buses, 0), p.shunt);
+  std::vector<int> island;
+  Bytes met((size_t)pgg::islands(p.buses, from.size(), from.data(), to.data(), nullptr, island), 0);
+  std::vector<pgg::Bus> type(p.buses, pgg::Bus::DEAD);
+  std::vector<uint8_t> made(p.buses, 0);
+  for (const Unit &g : p.generators) made[(size_t)g.bus] = 1;
+  Vec p0(p.buses, 1e-3), q0(p.buses, 0), vm(p.buses, 1), va(p.buses, 0);
+  for (size_t i = 0; i < p.buses; ++i) if (made[i] && !met[(size_t)island[i]]) met[(size_t)island[i]] = 1, type[i] = pgg::Bus::REF;
+  for (size_t i = 0; i < p.buses; ++i) if (type[i] != pgg::Bus::REF && met[(size_t)island[i]]) type[i] = made[i] ? pgg::Bus::PV : pgg::Bus::PQ;
+  solver.solve(p0.data(), q0.data(), nullptr, nullptr, false, 1e-8, type.data(), vm.data(), va.data(), nullptr, nullptr);
+  solver.freeze();
+  return solver;
 }
 
 template <size_t LANES> pb::Result simulate(const Problem &p, int threads, const volatile int32_t *cancel) {
@@ -778,13 +946,14 @@ template <size_t LANES> pb::Result simulate(const Problem &p, int threads, const
   // Blocks join fixed groups of consecutive blocks, so partial sums, and the result, ignore thread timing.
   const size_t groups = std::min<size_t>(blocks, 256);
   const std::unique_ptr<Topology> intact = solve_topology(p, std::string(p.branches.size(), 0), nullptr);
+  const pgg::AcSolver ready = p.ac ? prepare(p) : pgg::AcSolver();
   std::vector<std::unique_ptr<Tally>> partial(groups);
   std::atomic<size_t> next{0};
   std::atomic<bool> stop{false}, cancelled{false};
   std::vector<std::string> errors(count);
   const auto work = [&](size_t id) {
     try {
-      Worker<LANES> worker(p, *intact, cancel);
+      Worker<LANES> worker(p, *intact, ready, cancel);
       for (size_t g; !stop && (g = next++) < groups;) {
         auto tally = std::make_unique<Tally>(p);
         for (size_t b = g * blocks / groups; b < (g + 1) * blocks / groups && !stop; ++b) worker.run(b, *tally);
@@ -818,7 +987,8 @@ template <size_t LANES> pb::Result simulate(const Problem &p, int threads, const
 
 pb::Result run(const pb::Study &study, int threads, const volatile int32_t *cancel) {
   const Problem p(study);
-  return p.buses + p.branches.size() <= SMALL_NETWORK ? simulate<SMALL_NETWORK_LANES>(p, threads, cancel) : simulate<LARGE_NETWORK_LANES>(p, threads, cancel);
+  const size_t size = p.buses + p.branches.size();
+  return size <= SMALL_NETWORK ? simulate<SMALL_NETWORK_LANES>(p, threads, cancel) : size <= LARGE_NETWORK ? simulate<LARGE_NETWORK_LANES>(p, threads, cancel) : simulate<HUGE_NETWORK_LANES>(p, threads, cancel);
 }
 
 int give(const std::string &s, int code, uint8_t **out, size_t *size) {

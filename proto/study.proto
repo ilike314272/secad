@@ -28,6 +28,7 @@ message Bus {
   double x = 3;  // diagram position in grid squares, y down
   double y = 4;
   double base_kv = 5;
+  double shunt_mvar = 6;  // reactive power a capacitor gives at 1 pu; negative for a reactor
 }
 
 enum BranchKind {
@@ -42,11 +43,15 @@ message Branch {
   uint32 from_bus = 4;
   uint32 to_bus = 5;
   double reactance_pu = 6;  // on a 100 MVA base
-  double rating_mw = 7;
+  double rating_mw = 7;     // MVA when voltages are computed; 0 = unrated
   double trip_loading = 8;  // protection opens the branch at this multiple of its rating; 0 = never
   Reliability reliability = 9;
   Thermal thermal = 10;
   repeated Effect rating_effects = 11;  // summed, as a fraction of the rating
+  double resistance_pu = 12;
+  double charging_pu = 13;  // total line charging
+  double tap_ratio = 14;    // at the from end; 0 = 1
+  double phase_shift_deg = 15;
 }
 
 message Generator {
@@ -58,6 +63,11 @@ message Generator {
   double capacity_mw = 6;
   Reliability reliability = 7;
   repeated Effect capacity_effects = 8;  // summed, as a fraction of the capacity
+  double voltage_pu = 9;    // voltage it holds at its bus; 0 = 1
+  double min_mvar = 10;     // both 0 = no limits
+  double max_mvar = 11;
+  double cost_per_mwh = 12;  // cheaper units run first; equal costs share in proportion to capacity
+  bool no_voltage_control = 13;  // gives no reactive power
 }
 
 message Load {
@@ -70,6 +80,7 @@ message Load {
   double daily_swing = 7;  // fraction of demand added at peak_hour and removed 12 hours later
   double peak_hour = 8;
   repeated Effect demand_effects = 9;  // summed, as a fraction of demand
+  double demand_mvar = 10;  // varies with the demand
 }
 
 // Endogenous: how a component fails, is repaired and wears out.
@@ -141,6 +152,8 @@ enum Quantity {
   DRIVER_VALUE = 7;
   GENERATOR_WEAR = 8;
   BRANCH_WEAR = 9;
+  BUS_VOLTAGE = 10;  // per unit; 0 without supply. Without an element: the lowest of all supplied buses
+  VOLTAGE_COLLAPSE = 11;  // 1 when no voltage solution exists
 }
 
 enum Comparison {
@@ -168,6 +181,9 @@ message RunSettings {
   double hours_per_step = 3;
   double start_hour = 4;
   uint32 seed = 5;
+  bool ac = 6;  // compute voltages, reactive power and losses; otherwise lossless DC flows
+  // Importance sampling: half of the scenarios multiply every failure probability by this. 0 or 1 = off.
+  double failure_boost = 7;
 }
 
 message Estimate {
@@ -192,6 +208,7 @@ message GeneratorResult {
 message BusResult {
   uint32 id = 1;
   double expected_unserved_mwh = 2;
+  double mean_lowest_voltage = 3;  // of the lowest value in each scenario without a collapse; only with ac
 }
 
 message DriverResult {
@@ -219,6 +236,7 @@ message Result {
   double elapsed_seconds = 15;
   uint32 threads = 16;
   string instruction_set = 17;
+  Estimate collapse = 18;  // no voltage solution in some step; only with ac
 }
 
 message StudyInfo {

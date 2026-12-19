@@ -4,7 +4,7 @@
 python benchmarks/run.py --save build/bench.json
 ```
 
-Name parts to run fewer: `math`, `engine`, `server`, `database`. Close other programs first.
+Name parts to run fewer: `math`, `network`, `engine`, `server`, `database`. Close other programs first.
 
 ## Desktop results, 2026-12-19
 
@@ -12,13 +12,24 @@ i7-12700F, 16 GB, Windows 11, Clang, AVX2, Python 3.14. Math kernels are in [pg-
 
 **Engine**, million scenario-steps per second:
 
-| Network | 1 thread | 4 | 8 | 20 | Gain at 20 |
-| --- | --- | --- | --- | --- | --- |
-| 9 buses | 4.2 | 15.4 | 25.3 | 44.5 | 10.6x |
-| 100 buses | 0.34 | 1.26 | 1.96 | 3.15 | 9.4x |
-| 400 buses | 0.053 | 0.19 | 0.28 | 0.46 | 8.7x |
+| Network | 1 thread | 4 | 8 | 20 | Gain at 20 | 20, with voltages |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9 buses | 4.0 | 14.9 | 22.9 | 42.6 | 10.7x | 2.5 |
+| 100 buses | 0.33 | 1.18 | 2.02 | 3.08 | 9.3x | 0.105 |
+| 400 buses | 0.065 | 0.24 | 0.40 | 0.61 | 9.4x | 0.012 |
 
 With blocks of 512 scenarios, the two larger networks stopped at about 3.3x: each thread's arrays overflowed its L2 cache. Measure block sizes again on EPYC, where the caches differ.
+
+**Network analysis**, one thread:
+
+| Task | 118 buses | 2,000 | 25,000 |
+| --- | --- | --- | --- |
+| AC power flow, flat start | 0.54 ms | 15 ms | 169 ms |
+| DC power flow | 0.11 ms | 2.4 ms | 27 ms |
+| Every single outage, DC | 0.23 ms | 31 ms | not measured |
+| Cheapest dispatch within line limits | 1.4 ms | 76 ms | not measured |
+
+Times include the Python call. A critical clearing time on nine buses takes 8 ms by simulation and 0.2 ms from the energy function.
 
 **Server**, 32 connections from 4 client processes on the same PC:
 

@@ -128,14 +128,20 @@ export const QUANTITIES = {
   [Quantity.DRIVER_VALUE]: { label: "Weather or other driver", kind: "driver" },
   [Quantity.GENERATOR_WEAR]: { label: "Generator wear", kind: "generator" },
   [Quantity.BRANCH_WEAR]: { label: "Line wear", kind: "branch" },
+  [Quantity.BUS_VOLTAGE]: { label: "Voltage", kind: "bus", optional: "the lowest bus", unit: "pu", ac: true },
+  [Quantity.VOLTAGE_COLLAPSE]: { label: "Voltage collapse", ac: true, happens: true },
 };
 export const WHEN = { [When.ANY_STEP]: "at some point", [When.EVERY_STEP]: "the whole time", [When.LAST_STEP]: "at the end" };
+
+/** Whether a condition needs the AC power flow. */
+export const usesVoltage = (c) => Boolean(QUANTITIES[c.quantity].ac);
 
 export function describe(doc, c) {
   const q = QUANTITIES[c.quantity], item = c.element ? doc.find(q.kind, c.element) : null;
   const name = item ? item.name : c.element ? "a deleted element" : "";
   const sign = c.comparison === Comparison.AT_LEAST ? "≥" : "≤";
   const unit = c.quantity === Quantity.DRIVER_VALUE ? item?.unit ?? "" : q.unit ?? "";
+  if (q.happens) return `${c.comparison === Comparison.AT_LEAST ? "" : "no "}${q.label.toLowerCase()} ${WHEN[c.when]}`;
   if (q.flag) return `${name} is ${c.comparison === Comparison.AT_LEAST ? "out" : "in service"} ${WHEN[c.when]}`;
   const value = +(c.threshold * (q.scale ?? 1)).toPrecision(6);
   const subject = c.quantity === Quantity.DRIVER_VALUE ? name : name ? `${q.label.toLowerCase()} of ${name}` : q.label.toLowerCase();

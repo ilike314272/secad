@@ -1,4 +1,4 @@
-"""Measure the kernels, engine, web server and database. Close other programs first.
+"""Measure the kernels, network analysis, engine, web server and database. Close other programs first.
 
     python benchmarks/run.py                          # everything
     python benchmarks/run.py engine server            # some of it
@@ -38,6 +38,41 @@ def math_kernels():
     RESULTS.append({"name": "pgm_bench", "text": text})
 
 
+def best(f, at_least=0.3):
+    """Shortest time of several runs, in ms."""
+    times = []
+    while sum(times) < at_least or len(times) < 3:
+        start = time.perf_counter()
+        f()
+        times.append(time.perf_counter() - start)
+    return min(times) * 1e3
+
+
+def network():
+    import common
+    import numpy as np
+    import pggrid as pg
+    from pggrid import case
+    for name in ("case118", "case_ACTIVSg2000", "case_ACTIVSg25k"):
+        path = common.case_file(name)
+        if not path:
+            print(f"  {name}.m is not available; set PG_CASES")
+            continue
+        c = case.load(path)
+        buses = f"{len(c.pd):,} buses"
+        show(f"{buses}: AC power flow from a flat start", best(lambda: pg.ac_flow(c, flat=True)), "ms")
+        show(f"{buses}: DC power flow", best(lambda: pg.dc_flow(c)), "ms")
+        if len(c.pd) < 10_000:
+            show(f"{buses}: every single outage (DC)", best(lambda: pg.n1(c)), "ms")
+            show(f"{buses}: cheapest dispatch within line limits", best(lambda: pg.dispatch(c)), "ms")
+    c = case.nine_bus()
+    m = pg.Machines(c, pg.ac_flow(c), case.NINE_BUS_H, case.NINE_BUS_XD, fault_bus=6, open_branch=3)
+    show("9 buses: critical clearing time by simulation", best(m.critical_clearing), "ms")
+    show("9 buses: the same from the energy function", best(m.energy_clearing), "ms")
+    mw, q = case.rts79_units()
+    show("32 units: loss of load over 8,760 hours", best(lambda: pg.adequacy(mw, q, np.full(8760, 2500.0))), "ms")
+
+
 def engine():
     import common
     from pgweb import engine as e
@@ -51,6 +86,9 @@ def engine():
             base = base or best
             work = study.run.scenarios * study.run.steps
             show(f"{len(study.buses)} buses, {threads} threads: scenario-steps", work / best / 1e6, f"million/s  ({base / best:.1f}x one thread)")
+        study.run.ac, study.run.scenarios = True, 512 * blocks // 50
+        best = min(e.run(study).elapsed_seconds for _ in range(2))
+        show(f"{len(study.buses)} buses, {cores} threads, with voltages", study.run.scenarios * study.run.steps / best / 1e6, "million/s")
 
 
 # --- web server ---------------------------------------------------------------------------------------
@@ -214,7 +252,7 @@ def quality(search, np):
 
 
 def main():
-    parts = {"math": math_kernels, "engine": engine, "server": server, "database": database}
+    parts = {"math": math_kernels, "network": network, "engine": engine, "server": server, "database": database}
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("parts", nargs="*", metavar="PART", help=f"any of: {', '.join(parts)}")
     p.add_argument("--save", type=Path)

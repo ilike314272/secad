@@ -1,10 +1,13 @@
 """The engine against closed forms, exact enumeration and an independent NumPy solution."""
+import importlib.util
 import itertools
 import math
 import unittest
 
 import common
 import numpy as np
+import pggrid
+from pggrid import case
 from pgweb import engine, study_pb2 as pb
 
 
@@ -224,6 +227,209 @@ class Engine(unittest.TestCase):
             results.append(r.SerializeToString())
         self.assertEqual(len(set(results)), 1)
 
+    # --- merit order, voltages, large networks, boosted failures ---------------------------------------------
+
+    @staticmethod
+    def two_bus(mw, steps=1, scenarios=1):
+        """A generator at 1 pu and one load over a reactance of 0.2: V^4 - V^2 + (0.2 P)^2 = 0, at most 250 MW."""
+        s = study(scenarios, steps)
+        s.run.ac = True
+        s.buses.add(id=1)
+        s.buses.add(id=2)
+        s.branches.add(id=1, from_bus=1, to_bus=2, reactance_pu=0.2, rating_mw=100)
+        s.generators.add(id=1, bus=1, capacity_mw=1000)
+        s.loads.add(id=1, bus=2, demand_mw=mw)
+        s.targets.add(quantity=pb.VOLTAGE_COLLAPSE, threshold=1)
+        return s
+
+    def test_merit_order(self):
+        s = study(1)
+        for i in (1, 2, 3):
+            s.buses.add(id=i)
+        s.branches.add(id=1, from_bus=1, to_bus=2, reactance_pu=0.1, rating_mw=100)
+        for i, (bus, mw, cost) in enumerate([(2, 500, 50), (1, 60, 10), (1, 20, 10), (3, 40, 70), (3, 40, 5)], 1):
+            s.generators.add(id=i, bus=bus, capacity_mw=mw, cost_per_mwh=cost)
+        s.loads.add(id=1, bus=2, demand_mw=150)
+        s.loads.add(id=2, bus=3, demand_mw=100)  # an island of its own, short by 20 MW
+        s.targets.add(quantity=pb.UNSERVED_MW, threshold=20)
+        r = engine.run(s)
+        self.assertAlmostEqual(r.branches[0].mean_peak_loading, 0.8)
+        self.assertAlmostEqual(r.expected_unserved_mwh, 20)
+        for g in s.generators:
+            g.cost_per_mwh = 0  # in proportion: 80 of 580 MW
+        self.assertAlmostEqual(engine.run(s).branches[0].mean_peak_loading, 1.5 * 80 / 580)
+
+    def test_voltage_closed_form(self):
+        r = engine.run(self.two_bus(150))
+        v = math.sqrt((1 + math.sqrt(1 - 4 * 0.3 ** 2)) / 2)
+        self.assertAlmostEqual(r.buses[1].mean_lowest_voltage, v, places=9)
+        self.assertAlmostEqual(r.branches[0].mean_peak_loading, 1.5 / v, places=8)  # apparent power at the sending end, I = P / V
+        self.assertEqual(r.collapse.events, 0)
+
+    def test_collapse_probability(self):
+        s = self.two_bus(200, scenarios=50_000)
+        s.drivers.add(id=1, sigma=0.1)
+        s.loads[0].demand_effects.add(driver=1, coefficient=1)
+        r = engine.run(s)
+        self.near(r.joint, phi(-2.5))
+        self.assertEqual(r.collapse, r.joint)
+        self.assertGreater(r.buses[1].mean_lowest_voltage, 0.8)  # collapsed scenarios do not count as 0
+        # Power by voltage: V < 0.9 exactly when 0.2 P > 0.9 sqrt(1 - 0.81).
+        s.targets[0].CopyFrom(pb.Condition(quantity=pb.BUS_VOLTAGE, element=2, comparison=pb.AT_MOST, threshold=0.9))
+        self.near(engine.run(s).joint, phi((2 - 0.9 * math.sqrt(0.19) / 0.2) / 0.2))
+        s.targets[0].element = 0
+        self.near(engine.run(s).joint, phi((2 - 0.9 * math.sqrt(0.19) / 0.2) / 0.2))
+
+    def test_bus_without_supply(self):
+        s = self.two_bus(50)
+        s.branches[0].reliability.starts_out = True
+        s.targets[0].CopyFrom(pb.Condition(quantity=pb.BUS_VOLTAGE, element=2, comparison=pb.AT_MOST, threshold=0))
+        s.targets.add(quantity=pb.BUS_VOLTAGE, threshold=1)  # the lowest of the supplied buses
+        r = engine.run(s)
+        self.assertEqual((r.joint.probability, r.expected_unserved_mwh, r.collapse.events), (1, 50, 0))
+
+    def as_case(self, c):
+        """The case as the engine will run it: demand shared by capacity, the largest generator bus as reference."""
+        n = len(c.pd)
+        share = np.where((c.gen_on > 0), np.maximum(c.pmax, 0), 0)
+        c = c.replace(pd=np.maximum(0, c.pd + c.gs), gs=np.zeros(n), pmax=share, cost1=np.zeros(len(c.pg)), cost2=np.zeros(len(c.pg)), rate=np.full(len(c.x), 100.0))
+        c = c.replace(pg=share * c.pd.sum() / share.sum())
+        made = np.bincount(c.gen_bus, c.pg, n)
+        holds = np.bincount(c.gen_bus, share > 0, n) * (c.type != 1) > 0
+        kind = np.where(holds, 2, 1)
+        kind[np.argmax(np.where(holds, made + 1e-9, -1))] = 3
+        return c.replace(type=kind.astype("i4"), gen_on=((share > 0)).astype("u1"))
+
+    def test_voltages_match_power_flow(self):
+        cases = [self.as_case(case.nine_bus())]
+        for name in ("case14", "case39", "case118"):
+            if common.case_file(name):
+                cases.append(self.as_case(case.load(common.case_file(name))))
+        for c in cases:
+            with self.subTest(c.name):
+                f = pggrid.ac_flow(c, enforce_q=True, flat=True)
+                s = case.to_study(c, ac=True)
+                s.run.scenarios = s.run.steps = 1
+                r = engine.run(s)
+                self.assertEqual(r.collapse.events, 0)
+                np.testing.assert_allclose([b.mean_lowest_voltage for b in r.buses], f.vm, atol=1e-7)
+                mva = np.maximum(np.hypot(f.flow[:, 0], f.flow[:, 1]), np.hypot(f.flow[:, 2], f.flow[:, 3]))
+                np.testing.assert_allclose([b.mean_peak_loading for b in r.branches], mva / 100, atol=1e-6 * mva.max())
+
+    @unittest.skipUnless(common.case_file("case_ACTIVSg2000"), "case files are not available")
+    def test_collapse_is_real(self):
+        """Generators out on a 2,000-bus network. Both states violate reactive limits at first. Following the solution while
+        the limits close in shows that the first has one and that the second loses it before the true limits."""
+        for out, collapses in (([67, 72, 121, 176, 187, 323, 371, 459, 465], 0), ([45, 75, 90, 136, 151, 225, 264, 282, 318, 446, 495], 1)):
+            s = case.to_study(case.load(common.case_file("case_ACTIVSg2000")), ac=True)
+            s.run.scenarios = s.run.steps = 1
+            for g in s.generators:
+                g.reliability.starts_out = g.id - 1 in out
+            self.assertEqual(engine.run(s).collapse.events, collapses)
+
+    def dc(self, c, out=()):
+        s = case.to_study(c)
+        s.run.scenarios = s.run.steps = 1
+        for k in out:
+            s.branches[k].reliability.starts_out = True
+        r = engine.run(s)
+        on = c.branch_on.copy()
+        on[list(out)] = 0
+        np.testing.assert_allclose(np.array([b.mean_peak_loading for b in r.branches]) * 100, np.abs(pggrid.dc_flow(c.replace(branch_on=on))[1]), atol=1e-5)
+
+    def test_taps_and_phase_shifts(self):
+        c = self.as_case(case.nine_bus())
+        c = c.replace(ratio=np.where(np.arange(9) % 3 == 0, 1.05, 0), shift=np.where(np.arange(9) % 2 == 0, 0.1, 0))
+        self.dc(c)
+        for k in (1, 2, 3, 4, 5, 6):
+            self.dc(c, [k])
+        f = pggrid.ac_flow(c, flat=True)
+        s = case.to_study(c, ac=True)
+        s.run.scenarios = s.run.steps = 1
+        np.testing.assert_allclose([b.mean_lowest_voltage for b in engine.run(s).buses], f.vm, atol=1e-7)
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "SciPy is not installed")
+    def test_large_network(self):
+        s = self.deterministic(common.grid(60))  # 3,600 buses, 7,080 lines
+        rng = np.random.default_rng(3)
+        n = len(s.buses)
+        import scipy.sparse as sp
+        from scipy.sparse.linalg import spsolve
+        for k in rng.choice(len(s.branches), 12, replace=False):
+            s.branches[k].reliability.starts_out = True
+        r = engine.run(s)
+        on = [b for b in s.branches if not b.reliability.starts_out]
+        f, t = np.array([b.from_bus - 1 for b in on]), np.array([b.to_bus - 1 for b in on])
+        a = sp.csr_matrix((np.r_[np.ones(len(on)), -np.ones(len(on))], (np.r_[range(len(on)), range(len(on))], np.r_[f, t])), (len(on), n))
+        need, cap = np.zeros(n), np.zeros(n)
+        for x in s.loads:
+            need[x.bus - 1] += x.demand_mw
+        for x in s.generators:
+            cap[x.bus - 1] += x.capacity_mw
+        inject = cap * need.sum() / cap.sum() - need
+        angle = np.r_[0, spsolve((a.T @ a / 0.05).tocsc()[1:, 1:], inject[1:])]
+        np.testing.assert_allclose([r.branches[b.id - 1].mean_peak_loading for b in on], np.abs(a @ angle) / 0.05 / 150, atol=1e-8)
+
+    def test_unrated_branch_never_loads_or_trips(self):
+        s = self.two_bus(100)
+        s.run.ac = False
+        s.branches[0].rating_mw, s.branches[0].trip_loading = 0, 1
+        s.targets[0].CopyFrom(pb.Condition(quantity=pb.BRANCHES_OUT, threshold=1))
+        r = engine.run(s)
+        self.assertEqual((r.joint.events, r.branches[0].mean_peak_loading), (0, 0))
+
+    def test_boosted_failures(self):
+        """Three of four units down within a day: about one in 12 million."""
+        s = study(400_000, steps=4, hours=6)
+        s.buses.add(id=1)
+        for i in range(4):
+            s.generators.add(id=i + 1, bus=1).reliability.failures_per_year = 1
+        s.targets.add(quantity=pb.GENERATORS_OUT, threshold=3, when=pb.LAST_STEP)
+        p = 1 - math.exp(-24 / 8760)
+        exact = 4 * p ** 3 * (1 - p) + p ** 4
+        self.assertEqual(engine.run(s).joint.events, 0)
+        s.run.failure_boost = 100
+        r = engine.run(s)
+        self.near(r.joint, exact)
+        self.assertLess(r.largest_weight_share, 2.1 / 200_000)  # weights are bounded
+        self.assertGreater(r.effective_samples, 190_000)
+        s.givens.add(quantity=pb.GENERATORS_OUT, threshold=2, when=pb.LAST_STEP)
+        two = 6 * p ** 2 * (1 - p) ** 2
+        self.near(engine.run(s).joint, exact / (exact + two))
+
+    def test_boost_agrees_with_plain_sampling(self):
+        s = common.nine_bus()
+        s.run.scenarios = 100_000
+        plain, _ = engine.run(s), setattr(s.run, "failure_boost", 5)
+        boosted = engine.run(s)
+        for x, y in ((plain.joint, boosted.joint), (plain.given, boosted.given), (plain.unserved, boosted.unserved)):
+            self.assertLess(abs(x.probability - y.probability), 4.5 * math.hypot(x.standard_error, y.standard_error))
+
+    def test_weights_do_not_blur_likely_events(self):
+        s = study(4000, hours=12)
+        s.buses.add(id=1)
+        s.drivers.add(id=1, sigma=1, shift=1)
+        s.generators.add(id=1, bus=1).reliability.failures_per_year = 100
+        s.targets.add(quantity=pb.GENERATORS_OUT, threshold=0)  # certain
+        s.targets.add(quantity=pb.DRIVER_VALUE, element=1, threshold=-2)
+        s.run.failure_boost = 20
+        r = engine.run(s)
+        self.assertEqual((r.targets[0].probability, r.targets[0].standard_error), (1, 0))
+        self.assertLess(abs(r.targets[1].probability - phi(2)), 4.5 * r.targets[1].standard_error)
+        self.assertLess(r.targets[1].standard_error, 0.01)
+
+    def test_threads_do_not_change_voltages_or_boosted_results(self):
+        s = common.nine_bus()
+        s.run.scenarios, s.run.ac, s.run.failure_boost = 600, True, 20
+        s.targets.add(quantity=pb.BUS_VOLTAGE, comparison=pb.AT_MOST, threshold=0.95)
+        results = set()
+        for threads in (1, 4, 16):
+            r = engine.run(s, threads)
+            for field in ("elapsed_seconds", "threads"):
+                r.ClearField(field)
+            results.add(r.SerializeToString())
+        self.assertEqual(len(results), 1)
+
     def test_zero_events_report_a_bound(self):
         s = study(1000)
         s.buses.add(id=1)
@@ -246,6 +452,9 @@ class Engine(unittest.TestCase):
             "reactance": lambda s: setattr(s.branches[0], "reactance_pu", 0),
             "not nan": lambda s: setattr(s.loads[0], "demand_mw", math.nan),
             "have id": lambda s: setattr(s.buses[1], "id", s.buses[0].id),
+            "turn on AC": lambda s: s.targets.add(quantity=pb.VOLTAGE_COLLAPSE, threshold=1),
+            "lowest reactive": lambda s: setattr(s.generators[0], "min_mvar", 5),
+            "boost": lambda s: setattr(s.run, "failure_boost", 0.5),
             "Steps": lambda s: setattr(s.run, "steps", 0),
             "too large": lambda s: (setattr(s.run, "scenarios", 10 ** 8), setattr(s.run, "steps", 8784)),
             "target": lambda s: s.ClearField("targets"),

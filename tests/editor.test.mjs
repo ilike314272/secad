@@ -67,6 +67,9 @@ test("conditions read as sentences", () => {
   const doc = new Doc(example());
   assert.equal(describe(doc, doc.study.givens[0]), "Temperature ≤ -15 °C at some point");
   assert.equal(describe(doc, create("Condition", { quantity: Quantity.BRANCH_LOADING, element: 1, threshold: 1.2 })), "line loading of T1-4 ≥ 120% at some point");
+  const voltage = create("Condition", { quantity: Quantity.BUS_VOLTAGE, element: 5, comparison: 1, threshold: 0.9 });
+  assert.equal(describe(new Doc(example()), voltage), "voltage of Bus 5 ≤ 0.9 pu at some point");
+  assert.equal(describe(new Doc(example()), create("Condition", { quantity: Quantity.VOLTAGE_COLLAPSE, threshold: 1 })), "voltage collapse at some point");
 });
 
 test("a new study is complete enough to run once it has a network", () => {

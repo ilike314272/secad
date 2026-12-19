@@ -36,7 +36,7 @@ From another CMake project, use `add_subdirectory(libs/pg-math)` or an installed
 | Bit sets | Compare to bits, count, pack, `k`-out-of-`n` counting across scenarios, table lookup |
 | Training | Logistic and Poisson likelihoods with gradients, pinball loss, normal CRPS, softmax, Adam, scalar Kalman filters |
 
-Not here yet: sparse LU (needed for networks above about 2,000 buses), copulas, quasi-random numbers, automatic differentiation, threading, and WebAssembly.
+Sparse LU is in [`pg-grid`](../pg-grid/README.md). Not here yet: copulas, quasi-random numbers, automatic differentiation, threading, and WebAssembly.
 
 ## How it is built
 

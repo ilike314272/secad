@@ -14,7 +14,7 @@ try:
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from pgdb import build, search
+    from pgdb import build, fit, search
 except ModuleNotFoundError as e:
     raise unittest.SkipTest(f"{e.name} is not installed") from e
 
@@ -135,6 +135,47 @@ class Database(unittest.TestCase):
                 a.features("TX", "1900-01-01")
             with self.assertRaises(KeyError):
                 a.scale({"tmin": 1})
+
+    def test_model_recovers_known_rates(self):
+        """Made-up units whose log trip rate is a known sum of effects, plus a shock shared within each state-day."""
+        rng = np.random.default_rng(2)
+        columns, days, units, states = build.SETS["unit_days"], 1500, 40, ["AA", "BB", "CC"]
+        n = days * units * 3
+        group = np.repeat(np.arange(days * 3), units)
+        low = np.repeat(rng.normal(-2, 9, days * 3), units)
+        f = dict.fromkeys(columns, np.zeros(n)) | {"tmin": low, "tmin_3day": low, "tmin_anomaly": low - 1, "tmax": low + 10, "tmax_anomaly": low - 1, "output_prev": rng.uniform(0.3, 1, n),
+                                                  "full_days": np.full(n, 7.0), "log_capacity": rng.normal(5.5, 1, n), "trips_90day": rng.poisson(1.5, n)}
+        x, state = np.stack([f[c] for c in columns], 1), group % 3
+        design = fit.Design(columns, states)
+        truth = dict.fromkeys(design.names, 0.0) | {"level AA": -4, "level BB": -3.5, "level CC": -3, "tmin below -10": 0.1, "log_capacity": 0.4, "log_trips": 0.6}
+        log_rate = design(x, state) @ np.array([truth[k] for k in design.names])
+        sigma = 0.5
+        shock = rng.normal(-sigma ** 2 / 2, sigma, days * 3)[group]
+        y = (rng.random(n) < -np.expm1(-np.exp(log_rate + shock))).astype("f8")
+        beta, info = fit.fit(design, lambda: ((x[i:i + 50_000], state[i:i + 50_000], y[i:i + 50_000]) for i in range(0, n, 50_000)))
+        got = dict(zip(design.names, beta))
+        p = -np.expm1(-np.exp(design(x, state) @ beta))
+        self.assertLess(np.abs(np.log(p) - np.log(-np.expm1(-np.exp(log_rate)))).mean(), 0.08)
+        self.assertAlmostEqual(got["log_capacity"], 0.4, delta=0.05)
+        self.assertAlmostEqual(got["log_trips"] * np.log(4) + got["trips"] * 0.3, 0.6 * np.log(4), delta=0.1)
+        spread, shared = fit.shared(y, p, np.arange(0, n, units))
+        self.assertGreater(spread, 1.2)
+        self.assertAlmostEqual(shared, sigma, delta=0.08)
+        # The same rates written as a study's effects of one temperature driver.
+        model = fit.Model(got, states, {s: [[1.0, 11.0]] * 12 for s in states}, shared)
+        for temperature in (-25.0, -12.0, -3.0, 4.0, 27.0):
+            r = model.reliability("BB", "2023-07-01", capacity=400, output=0.6, trips_90day=3)
+            rate = np.log(r.failures_per_year / 365) + sum(e.coefficient * max(0, (temperature - e.reference) * (1 if e.side == 1 else -1)) for e in r.effects)
+            day = dict.fromkeys(columns, 0.0) | {"tmin": temperature, "tmin_3day": temperature, "tmin_anomaly": temperature - 1, "tmax": temperature + 10, "tmax_anomaly": temperature - 1,
+                                                "output_prev": 0.6, "full_days": 7, "log_capacity": np.log(400), "trips_90day": 3,
+                                                "season_sin": np.sin(2 * np.pi * 182 / 365.25), "season_cos": np.cos(2 * np.pi * 182 / 365.25)}
+            self.assertAlmostEqual(rate, float((design(np.array([[day[c] for c in columns]]), np.array([1])) @ beta)[0]), places=3)
+
+    def test_train_on_the_database(self):
+        saved = fit.train(self.out, say=lambda text: None)
+        self.assertEqual(saved["states"], ["TX"])
+        r = fit.Model.load(self.out).reliability("TX", "2021-03-01", shared=2)
+        self.assertTrue(0 < r.failures_per_year < 100)
 
     def test_rebuild_skips_finished_work(self):
         before = {p: p.stat().st_mtime_ns for p in self.out.rglob("*.parquet")}

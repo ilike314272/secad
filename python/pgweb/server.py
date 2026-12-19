@@ -48,7 +48,7 @@ from pgweb import engine, study_pb2 as pb  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 log = logging.getLogger("pgweb")
 
-MAX_HEAD, MAX_BODY = 16 << 10, 2 << 20
+MAX_HEAD, MAX_BODY = 16 << 10, 8 << 20
 IDLE_SECONDS = 60       # between requests
 RECEIVE_SECONDS = 20    # for one whole request
 MAX_QUEUED_RUNS = 8

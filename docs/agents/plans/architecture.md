@@ -12,7 +12,7 @@ Status: plan, except the parts marked BUILT below. [`pg-math`](../../../libs/pg-
 | Immutable, content-addressed artifacts connect everything | Desktop, EPYC and web never need to be online together |
 | Static web app first, server optional | Published results are read-only files |
 
-General numerical libraries (BLAS, a sparse LU) are allowed behind an interface, because the decision concerns the power-system applications and SUNDIALS in templib. `pg-math` now has its own matrix multiply, dense factorizations and stiff solver; a sparse LU is still open.
+General numerical libraries (BLAS, a sparse LU) are allowed behind an interface, because the decision concerns the power-system applications and SUNDIALS in templib. `pg-math` now has its own matrix multiply, dense factorizations and stiff solver, and `pg-grid` its own sparse LU.
 
 ## Layout
 
@@ -22,26 +22,27 @@ libs/
   pg-exo       OU, jump diffusion, regimes, spatial correlation
   pg-markov    two-state, multi-state, semi-Markov age, Hawkes excitation
   pg-degrade   Wiener, gamma, thermal aging
-  pg-grid      case model, DC, PTDF/LODF, islanding, AC
-  pg-dyn       swing DAE, energy function, critical energy
+  pg-grid      BUILT: sparse LU, DC, PTDF/LODF, islanding, AC, dispatch; also swings, energy function, ratings, adequacy
+  pg-dyn       detailed machine and inverter models; the classical model is in pg-grid
   pg-limit     limit states as signed margins, structure functions
-  pg-mc        BUILT: study engine with drivers, outages, wear, DC flow, cascades, importance sampling
+  pg-mc        BUILT: study engine with drivers, outages, wear, DC or AC flow, cascades, importance sampling
   pg-io        artifacts, manifests, tiles
 apps/
   pg-cache     desktop: builds cache artifacts
   pg-run       EPYC: runs Monte Carlo from a manifest
   web          BUILT: WebGL grid editor; the replay viewer is still a plan
 python/
+  pggrid       BUILT: network analysis from Python, MATPOWER case import
   pgfit        fitting and data preparation, writes artifacts
   pgweb        BUILT: web server without a framework, engine binding
-  pgdb         BUILT: Parquet, DuckDB and FAISS database
+  pgdb         BUILT: Parquet, DuckDB and FAISS database, trip model
   pgref        offline comparison with templib tools; never shipped
 proto/         BUILT: study and result schema
 benchmarks/    BUILT
 tests/         BUILT
 ```
 
-The first `pg-mc` contains simple versions of the process and DC grid models itself. They move into their own libraries when a second user needs them.
+The first `pg-mc` contains simple versions of the process models itself. They move into their own libraries when a second user needs them.
 
 ## Dependency rules
 
@@ -159,11 +160,11 @@ sequenceDiagram
 | --- | --- | --- |
 | 1 | `pg-math` | AVX2 and scalar match: **done**. AVX-512 checked on an EPYC instance: open |
 | 2 | `pg-exo`, `pg-markov`, `pg-degrade`, estimators | Closed-form checks pass; exact `2^n` comparison passes |
-| 3 | `pg-grid` DC, LODF, islanding | Matches a full re-solve on `case118` and `case_ACTIVSg2000` |
+| 3 | `pg-grid` DC, LODF, islanding | Matches a full re-solve: **done** on `case118` and `case300` |
 | 4 | `pg-io`, `pg-cache`, `pg-run` | Artifact built on the desktop runs unchanged on EPYC |
 | 5 | Cascades, rare events | Tested on `case39` and `case_ACTIVSg2000`, which have line ratings (`case118` has none). Splitting agrees with brute force; random audit of unflagged scenarios reported |
 | 6 | `pg-web` with tiles | Replay meets the [WebGL budgets](webgl.md#budgets) |
-| 7 | AC, energy function, swing DAE | Equal-area and energy checks pass; offline reference comparison |
+| 7 | AC, energy function, swing DAE | Equal-area and energy checks: **done** for classical machines. AC flow matches stored solutions of five cases: **done**. Detailed models and comparison with templib tools: open |
 | 8 | Elliott study | Held-out evaluation published with uncertainty |
 
 Milestone 2 already answers the notes' hook question, independent against weather-conditioned `P(>= k)`, without any network model.

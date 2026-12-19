@@ -1,0 +1,15 @@
+# pg-grid: network kernels. A static library for pg-mc, and the same code as a shared one for Python.
+set(sources src/sparse.cpp src/network.cpp src/qp.cpp src/dynamics.cpp src/weather.cpp)
+add_library(pg_grid STATIC ${sources})
+add_library(pg::grid ALIAS pg_grid)
+add_library(pg_grid_shared SHARED ${sources})
+target_compile_definitions(pg_grid_shared PRIVATE PGG_BUILD_SHARED)
+set_target_properties(pg_grid_shared PROPERTIES OUTPUT_NAME pg_grid ARCHIVE_OUTPUT_NAME pg_grid_shared PREFIX ""
+                      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+foreach(target pg_grid pg_grid_shared)
+  target_include_directories(${target} PUBLIC include src)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=off)
+  set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(${target} PUBLIC pg::math)
+endforeach()

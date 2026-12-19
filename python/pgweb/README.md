@@ -6,7 +6,7 @@ Draw a network, set the weather and the question, and run it. The server is Pyth
 python python/pgweb/server.py
 ```
 
-Then open http://127.0.0.1:8080. Build the [engine](../../libs/pg-mc/README.md) first.
+Then open http://127.0.0.1:8080. Build the [engine](../../libs/pg-mc/README.md) first. To start from a real network, [import a MATPOWER case](../pggrid/README.md).
 
 **There is no sign-in.** Anyone who can reach the port can run calculations and change saved studies, so it listens on this computer only. Put it behind a proxy that authenticates people before using `--host` and `--allow-host`.
 

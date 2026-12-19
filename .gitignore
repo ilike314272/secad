@@ -1,3 +1,4 @@
 templib/
 data/
 build/
+__pycache__/

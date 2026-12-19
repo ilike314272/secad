@@ -6,7 +6,7 @@ namespace pb {
 
 enum BranchKind : uint32_t { LINE = 0, TRANSFORMER = 1 };
 enum Side : uint32_t { BOTH = 0, ABOVE = 1, BELOW = 2 };
-enum Quantity : uint32_t { BRANCH_LOADING = 0, BRANCH_TEMPERATURE = 1, BRANCH_OUT = 2, GENERATOR_OUT = 3, GENERATORS_OUT = 4, BRANCHES_OUT = 5, UNSERVED_MW = 6, DRIVER_VALUE = 7, GENERATOR_WEAR = 8, BRANCH_WEAR = 9 };
+enum Quantity : uint32_t { BRANCH_LOADING = 0, BRANCH_TEMPERATURE = 1, BRANCH_OUT = 2, GENERATOR_OUT = 3, GENERATORS_OUT = 4, BRANCHES_OUT = 5, UNSERVED_MW = 6, DRIVER_VALUE = 7, GENERATOR_WEAR = 8, BRANCH_WEAR = 9, BUS_VOLTAGE = 10, VOLTAGE_COLLAPSE = 11 };
 enum Comparison : uint32_t { AT_LEAST = 0, AT_MOST = 1 };
 enum When : uint32_t { ANY_STEP = 0, EVERY_STEP = 1, LAST_STEP = 2 };
 
@@ -16,6 +16,7 @@ struct Bus {
   double x = 0;
   double y = 0;
   double base_kv = 0;
+  double shunt_mvar = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -25,6 +26,7 @@ struct Bus {
         case 3: r.one(wire, x); break;
         case 4: r.one(wire, y); break;
         case 5: r.one(wire, base_kv); break;
+        case 6: r.one(wire, shunt_mvar); break;
         default: r.skip(wire);
       }
   }
@@ -34,6 +36,7 @@ struct Bus {
     w.one(3, x);
     w.one(4, y);
     w.one(5, base_kv);
+    w.one(6, shunt_mvar);
   }
 };
 
@@ -136,6 +139,10 @@ struct Branch {
   Reliability reliability;
   Thermal thermal;
   std::vector<Effect> rating_effects;
+  double resistance_pu = 0;
+  double charging_pu = 0;
+  double tap_ratio = 0;
+  double phase_shift_deg = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -151,6 +158,10 @@ struct Branch {
         case 9: r.one(wire, reliability); break;
         case 10: r.one(wire, thermal); break;
         case 11: r.many(wire, rating_effects); break;
+        case 12: r.one(wire, resistance_pu); break;
+        case 13: r.one(wire, charging_pu); break;
+        case 14: r.one(wire, tap_ratio); break;
+        case 15: r.one(wire, phase_shift_deg); break;
         default: r.skip(wire);
       }
   }
@@ -166,6 +177,10 @@ struct Branch {
     w.one(9, reliability);
     w.one(10, thermal);
     w.many(11, rating_effects);
+    w.one(12, resistance_pu);
+    w.one(13, charging_pu);
+    w.one(14, tap_ratio);
+    w.one(15, phase_shift_deg);
   }
 };
 
@@ -178,6 +193,11 @@ struct Generator {
   double capacity_mw = 0;
   Reliability reliability;
   std::vector<Effect> capacity_effects;
+  double voltage_pu = 0;
+  double min_mvar = 0;
+  double max_mvar = 0;
+  double cost_per_mwh = 0;
+  bool no_voltage_control = false;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -190,6 +210,11 @@ struct Generator {
         case 6: r.one(wire, capacity_mw); break;
         case 7: r.one(wire, reliability); break;
         case 8: r.many(wire, capacity_effects); break;
+        case 9: r.one(wire, voltage_pu); break;
+        case 10: r.one(wire, min_mvar); break;
+        case 11: r.one(wire, max_mvar); break;
+        case 12: r.one(wire, cost_per_mwh); break;
+        case 13: r.one(wire, no_voltage_control); break;
         default: r.skip(wire);
       }
   }
@@ -202,6 +227,11 @@ struct Generator {
     w.one(6, capacity_mw);
     w.one(7, reliability);
     w.many(8, capacity_effects);
+    w.one(9, voltage_pu);
+    w.one(10, min_mvar);
+    w.one(11, max_mvar);
+    w.one(12, cost_per_mwh);
+    w.one(13, no_voltage_control);
   }
 };
 
@@ -215,6 +245,7 @@ struct Load {
   double daily_swing = 0;
   double peak_hour = 0;
   std::vector<Effect> demand_effects;
+  double demand_mvar = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -228,6 +259,7 @@ struct Load {
         case 7: r.one(wire, daily_swing); break;
         case 8: r.one(wire, peak_hour); break;
         case 9: r.many(wire, demand_effects); break;
+        case 10: r.one(wire, demand_mvar); break;
         default: r.skip(wire);
       }
   }
@@ -241,6 +273,7 @@ struct Load {
     w.one(7, daily_swing);
     w.one(8, peak_hour);
     w.many(9, demand_effects);
+    w.one(10, demand_mvar);
   }
 };
 
@@ -346,6 +379,8 @@ struct RunSettings {
   double hours_per_step = 0;
   double start_hour = 0;
   uint32_t seed = 0;
+  bool ac = false;
+  double failure_boost = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -355,6 +390,8 @@ struct RunSettings {
         case 3: r.one(wire, hours_per_step); break;
         case 4: r.one(wire, start_hour); break;
         case 5: r.one(wire, seed); break;
+        case 6: r.one(wire, ac); break;
+        case 7: r.one(wire, failure_boost); break;
         default: r.skip(wire);
       }
   }
@@ -364,6 +401,8 @@ struct RunSettings {
     w.one(3, hours_per_step);
     w.one(4, start_hour);
     w.one(5, seed);
+    w.one(6, ac);
+    w.one(7, failure_boost);
   }
 };
 
@@ -478,18 +517,21 @@ struct GeneratorResult {
 struct BusResult {
   uint32_t id = 0;
   double expected_unserved_mwh = 0;
+  double mean_lowest_voltage = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
       switch (field) {
         case 1: r.one(wire, id); break;
         case 2: r.one(wire, expected_unserved_mwh); break;
+        case 3: r.one(wire, mean_lowest_voltage); break;
         default: r.skip(wire);
       }
   }
   void write(Writer &w) const {
     w.one(1, id);
     w.one(2, expected_unserved_mwh);
+    w.one(3, mean_lowest_voltage);
   }
 };
 
@@ -532,6 +574,7 @@ struct Result {
   double elapsed_seconds = 0;
   uint32_t threads = 0;
   std::string instruction_set;
+  Estimate collapse;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -553,6 +596,7 @@ struct Result {
         case 15: r.one(wire, elapsed_seconds); break;
         case 16: r.one(wire, threads); break;
         case 17: r.one(wire, instruction_set); break;
+        case 18: r.one(wire, collapse); break;
         default: r.skip(wire);
       }
   }
@@ -574,6 +618,7 @@ struct Result {
     w.one(15, elapsed_seconds);
     w.one(16, threads);
     w.one(17, instruction_set);
+    w.one(18, collapse);
   }
 };
 
