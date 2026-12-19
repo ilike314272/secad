@@ -334,6 +334,29 @@ static Log run_all(size_t n) {
         pgm_sgemm(0, 0, m, m, n, 0.7f, af.data(), n, bff.data(), m, 0.5f, cf.data(), m);
         log.add("sgemm", cf);
     }
+    // Random processes, with three regimes.
+    { Vec s(g), o = y, h = y, e = fill;
+      for (size_t i = 0; i < g; ++i) s[i] = (double)(i * 7 % 3);
+      const double cum[9] = {0.6, 0.9, 1, 0.1, 0.8, 1, 0.3, 0.5, 1}, b3[3] = {0.9, 0.5, -0.1}, l3[3] = {0, 2, -5}, d3[3] = {1, 0.2, 3}, c[4] = {0.1, 0.2, 0.6, 0.3};
+      k->dmilstein_step(n, 0.1, x.data(), y.data(), w.data(), eta.data(), o.data()); log.add("dmilstein_step", o);
+      k->dmilstein_step(n, 0.1, eta.data(), y.data(), nullptr, w.data(), o.data()); log.add("dmilstein_step, no slope", o);
+      o = y; k->djump_add(n, 0.3, -2, 0.5, w.data(), eta.data(), o.data()); log.add("djump_add", o);
+      o = y; k->dswitch_step(n, 3, s.data(), b3, l3, d3, eta.data(), o.data()); log.add("dswitch_step", o);
+      k->dregime_next(n, 3, cum, w.data(), s.data()); log.add("dregime_next", s);
+      k->dgarch_step(n, c, eta.data(), h.data(), e.data()); log.add("dgarch_step", h); log.add("dgarch_step e", e);
+      o = fill; r = {k->dnegbin_nll(n, eta.data(), y.data(), 1.7, o.data(), e.data())}; log.add("dnegbin", r); log.add("dnegbin grad", o); log.add("dnegbin kappa", e); }
+    if (n) {
+        const Vec series = uniform(40, 70, -2, 2), dens = uniform(12 * 3 * n, 71, -900, 0);
+        Vec par(6 * n), start(3 * n, 1.0 / 3), move(9 * n), al(12 * 3 * n), ga = al, xi(9 * n), ll(n), nll(n), gr(6 * n);
+        const double lo6[6] = {-0.5, 0.2, 0.05, 0.02, 0.5, 0.01};
+        for (size_t l = 0; l < n; ++l) {
+            for (size_t j = 0; j < 6; ++j) par[j * n + l] = lo6[j] + 0.1 * w[l];
+            for (size_t j = 0; j < 9; ++j) move[j * n + l] = j % 4 ? 0.1 : 0.8;
+        }
+        k->dgarch_nll(40, n, series.data(), par.data(), 1.5, nll.data(), gr.data()); log.add("dgarch_nll", nll); log.add("dgarch grad", gr);
+        k->dhmm_smooth(12, 3, n, start.data(), move.data(), dens.data(), al.data(), ga.data(), xi.data(), ll.data());
+        log.add("dhmm alpha", al); log.add("dhmm gamma", ga); log.add("dhmm pairs", xi); log.add("dhmm loglik", ll);
+    }
     // Scenario kernels. A network of 3 buses with a full matrix, so that L and U are full too.
     { Vec o = fill, m = y; k->dloading(n, 3, 0.2, x.data(), y.data(), w.data(), o.data()); log.add("dloading", o);
       k->dshare(n, w.data(), x.data(), o.data()); log.add("dshare", o);
@@ -808,6 +831,81 @@ static void test_scenarios() {
     check(!yes[0] && yes[1] && yes[2] && !yes[3], "dbetween includes its ends and no NaN");
 }
 
+static void test_processes() {
+    const size_t n = 200000;
+    // dY = 0.1 Y dt + 0.4 Y dW has E Y(1) = e^0.1; Milstein's path error halves with the step, Euler's does not.
+    Vec z(n), y(n), f(n), g(n), s(n, 0.4), w(n);
+    double error[2];
+    for (int fine = 0; fine < 2; ++fine) {
+        const uint32_t steps = fine ? 64 : 32;
+        std::fill(y.begin(), y.end(), 1);
+        std::fill(w.begin(), w.end(), 0);
+        for (uint32_t k = 0; k < steps; ++k) {
+            pgm_dnormal(6, 0, n, k, (uint32_t)fine, z.data());
+            for (size_t i = 0; i < n; ++i) f[i] = 0.1 * y[i], g[i] = 0.4 * y[i], w[i] += z[i] / std::sqrt(steps);
+            pgm_dmilstein_step(n, 1.0 / steps, f.data(), g.data(), s.data(), z.data(), y.data());
+        }
+        error[fine] = 0;
+        for (size_t i = 0; i < n; ++i) error[fine] += std::fabs(y[i] - std::exp(0.1 - 0.08 + 0.4 * w[i])) / n;
+    }
+    check(error[0] / error[1] > 1.85 && error[0] / error[1] < 2.15 && error[1] < 2e-3, "Milstein converges with order 1");
+
+    // Regimes: long-run shares of a chain that leaves with 0.1 and 0.3, and a level for each.
+    const double cum[4] = {0.9, 1, 0.3, 1}, b[2] = {0.5, 0.5}, level[2] = {0, 10}, sd[2] = {1, 1};
+    Vec state(n, 0), u(n);
+    std::fill(y.begin(), y.end(), 0);
+    for (uint32_t k = 0; k < 60; ++k) {
+        pgm_duniform(7, 0, n, k, 0, u.data());
+        pgm_dnormal(7, 0, n, k, 1, z.data());
+        pgm_dregime_next(n, 2, cum, u.data(), state.data());
+        pgm_dswitch_step(n, 2, state.data(), b, level, sd, z.data(), y.data());
+    }
+    below(std::fabs(pgm_dsum(n, state.data()) / n - 0.25), 0.005, "long-run share of a regime");
+    below(std::fabs(pgm_dsum(n, y.data()) / n - 2.5), 0.06, "long-run mean of a switching process");
+
+    // GARCH: long-run variance c0 / (1 - c1 - c2 - c3 / 2).
+    const double c[4] = {0.1, 0.05, 0.8, 0.1};
+    Vec h(n, 1), e(n);
+    for (uint32_t k = 0; k < 100; ++k) { pgm_dnormal(8, 0, n, k, 0, z.data()); pgm_dgarch_step(n, c, z.data(), h.data(), e.data()); }
+    below(std::fabs(pgm_dsum(n, h.data()) / n - 1), 0.01, "long-run variance of GARCH");
+
+    // Gradients by central differences.
+    const Vec x = uniform(60, 5, -2, 2);
+    Vec par(6 * 13), nll(13), grad(6 * 13), at = {0.1, 0.5, 0.2, 0.1, 0.6, 0.15};
+    for (int l = 0; l < 13; ++l) for (int j = 0; j < 6; ++j) par[j * 13 + l] = at[j] + (l == 2 * j + 1 ? 1e-5 : l == 2 * j + 2 ? -1e-5 : 0);
+    pgm_dgarch_nll(60, 13, x.data(), par.data(), 1.2, nll.data(), grad.data());
+    for (int j = 0; j < 6; ++j) below(std::fabs((nll[2 * j + 1] - nll[2 * j + 2]) / 2e-5 - grad[j * 13]), 1e-5 * (1 + std::fabs(grad[j * 13])), "GARCH gradient");
+    const Vec eta = uniform(9, 1, -2, 2);
+    const double obs[9] = {0, 1, 2, 5, 0, 3, 1, 0, 9};
+    Vec ge(9), gk(9);
+    pgm_dnegbin_nll(9, eta.data(), obs, 1.3, ge.data(), gk.data());
+    for (int j = 0; j < 9; ++j) {
+        Vec up = eta, down = eta;
+        up[j] += 1e-5, down[j] -= 1e-5;
+        below(std::fabs((pgm_dnegbin_nll(9, up.data(), obs, 1.3, nullptr, nullptr) - pgm_dnegbin_nll(9, down.data(), obs, 1.3, nullptr, nullptr)) / 2e-5 - ge[j]), 1e-7, "count gradient");
+    }
+    below(std::fabs((pgm_dnegbin_nll(9, eta.data(), obs, 1.3 + 1e-5, nullptr, nullptr) - pgm_dnegbin_nll(9, eta.data(), obs, 1.3 - 1e-5, nullptr, nullptr)) / 2e-5 - pgm_dsum(9, gk.data())), 1e-6, "count gradient by kappa");
+
+    // A hidden Markov model against the sum over all 2^10 paths.
+    const size_t T = 10;
+    const Vec dens = uniform(T * 2, 3, -3, 0);
+    const double start[2] = {0.3, 0.7}, move[4] = {0.8, 0.2, 0.35, 0.65};
+    double all = 0, late = 0, moves = 0;
+    for (int path = 0; path < 1 << T; ++path) {
+        double p = start[path & 1], count = 0;
+        for (size_t k = 0; k < T; ++k) {
+            const int now = path >> k & 1;
+            p *= std::exp(dens[k * 2 + now]);
+            if (k) { const int was = path >> (k - 1) & 1; p *= move[was * 2 + now]; count += !was && now; }
+        }
+        all += p, late += (path >> 4 & 1) * p, moves += count * p;
+    }
+    Vec alpha(T * 2), gamma(T * 2), pairs(4);
+    double ll;
+    pgm_dhmm_smooth(T, 2, 1, start, move, dens.data(), alpha.data(), gamma.data(), pairs.data(), &ll);
+    below(std::fabs(ll - std::log(all)) + std::fabs(gamma[4 * 2 + 1] - late / all) + std::fabs(pairs[1] - moves / all), 1e-12, "hidden Markov model against all paths");
+}
+
 int main(int argc, char **argv) {
     report = argc > 1 && !std::strcmp(argv[1], "--report");
     std::vector<size_t> sizes;
@@ -837,6 +935,7 @@ int main(int argc, char **argv) {
         test_steps();
         test_rest();
         test_scenarios();
+        test_processes();
         std::printf("%-7s %s\n", pgm_isa_name((pgm_isa)isa), failures == before ? "ok" : "FAILED");
         report = false;  // accuracy is identical on every path
     }

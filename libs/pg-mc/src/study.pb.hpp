@@ -8,11 +8,12 @@ enum BranchKind : uint32_t { LINE = 0, TRANSFORMER = 1 };
 enum WearProcess : uint32_t { WIENER = 0, GAMMA_PROCESS = 1 };
 enum Side : uint32_t { BOTH = 0, ABOVE = 1, BELOW = 2 };
 enum Family : uint32_t { NORMAL = 0, LOGNORMAL = 1, WEIBULL = 2, GAMMA = 3, GUMBEL = 4, EXTREME_VALUE = 5, PARETO = 6, STUDENT = 7, EMPIRICAL = 8 };
-enum Quantity : uint32_t { BRANCH_LOADING = 0, BRANCH_TEMPERATURE = 1, BRANCH_OUT = 2, GENERATOR_OUT = 3, GENERATORS_OUT = 4, BRANCHES_OUT = 5, UNSERVED_MW = 6, DRIVER_VALUE = 7, GENERATOR_WEAR = 8, BRANCH_WEAR = 9, BUS_VOLTAGE = 10, VOLTAGE_COLLAPSE = 11 };
+enum Quantity : uint32_t { BRANCH_LOADING = 0, BRANCH_TEMPERATURE = 1, BRANCH_OUT = 2, GENERATOR_OUT = 3, GENERATORS_OUT = 4, BRANCHES_OUT = 5, UNSERVED_MW = 6, DRIVER_VALUE = 7, GENERATOR_WEAR = 8, BRANCH_WEAR = 9, BUS_VOLTAGE = 10, VOLTAGE_COLLAPSE = 11, REGIME = 12 };
 enum Comparison : uint32_t { AT_LEAST = 0, AT_MOST = 1, BETWEEN = 2 };
 enum When : uint32_t { ANY_STEP = 0, EVERY_STEP = 1, LAST_STEP = 2 };
 enum Summary : uint32_t { MEAN = 0, LOWEST = 1, HIGHEST = 2 };
 enum Model : uint32_t { DRIVER_MODEL = 0, WEAR_MODEL = 1 };
+enum Movement : uint32_t { PLAIN = 0, REGIMES = 1, GARCH = 2, BEST = 3 };
 
 struct Bus {
   uint32_t id = 0;
@@ -49,6 +50,7 @@ struct Effect {
   double coefficient = 0;
   double reference = 0;
   uint32_t side = 0;  // Side
+  uint32_t uncertain = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -57,6 +59,7 @@ struct Effect {
         case 2: r.one(wire, coefficient); break;
         case 3: r.one(wire, reference); break;
         case 4: r.one(wire, side); break;
+        case 5: r.one(wire, uncertain); break;
         default: r.skip(wire);
       }
   }
@@ -65,6 +68,7 @@ struct Effect {
     w.one(2, coefficient);
     w.one(3, reference);
     w.one(4, side);
+    w.one(5, uncertain);
   }
 };
 
@@ -80,6 +84,7 @@ struct Reliability {
   uint32_t wear_process = 0;  // WearProcess
   double wear_limit = 0;
   double wear_per_day_error = 0;
+  uint32_t uncertain = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -95,6 +100,7 @@ struct Reliability {
         case 9: r.one(wire, wear_process); break;
         case 10: r.one(wire, wear_limit); break;
         case 11: r.one(wire, wear_per_day_error); break;
+        case 12: r.one(wire, uncertain); break;
         default: r.skip(wire);
       }
   }
@@ -110,6 +116,7 @@ struct Reliability {
     w.one(9, wear_process);
     w.one(10, wear_limit);
     w.one(11, wear_per_day_error);
+    w.one(12, uncertain);
   }
 };
 
@@ -317,6 +324,51 @@ struct Distribution {
   }
 };
 
+struct DriverRegime {
+  double level = 0;
+  double sigma = 0;
+  double reversion_hours = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, level); break;
+        case 2: r.one(wire, sigma); break;
+        case 3: r.one(wire, reversion_hours); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, level);
+    w.one(2, sigma);
+    w.one(3, reversion_hours);
+  }
+};
+
+struct Garch {
+  double alpha = 0;
+  double beta = 0;
+  double gamma = 0;
+  double hours = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, alpha); break;
+        case 2: r.one(wire, beta); break;
+        case 3: r.one(wire, gamma); break;
+        case 4: r.one(wire, hours); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, alpha);
+    w.one(2, beta);
+    w.one(3, gamma);
+    w.one(4, hours);
+  }
+};
+
 struct Driver {
   uint32_t id = 0;
   std::string name;
@@ -331,6 +383,13 @@ struct Driver {
   std::vector<double> observed;
   double shift = 0;
   Distribution distribution;
+  double yearly_swing = 0;
+  double yearly_peak_day = 0;
+  double spread_swing = 0;
+  double spread_peak_day = 0;
+  std::vector<DriverRegime> regimes;
+  Garch garch;
+  uint32_t uncertain = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -348,6 +407,13 @@ struct Driver {
         case 11: r.many(wire, observed); break;
         case 12: r.one(wire, shift); break;
         case 13: r.one(wire, distribution); break;
+        case 14: r.one(wire, yearly_swing); break;
+        case 15: r.one(wire, yearly_peak_day); break;
+        case 16: r.one(wire, spread_swing); break;
+        case 17: r.one(wire, spread_peak_day); break;
+        case 18: r.many(wire, regimes); break;
+        case 19: r.one(wire, garch); break;
+        case 20: r.one(wire, uncertain); break;
         default: r.skip(wire);
       }
   }
@@ -365,6 +431,13 @@ struct Driver {
     w.many(11, observed);
     w.one(12, shift);
     w.one(13, distribution);
+    w.one(14, yearly_swing);
+    w.one(15, yearly_peak_day);
+    w.one(16, spread_swing);
+    w.one(17, spread_peak_day);
+    w.many(18, regimes);
+    w.one(19, garch);
+    w.one(20, uncertain);
   }
 };
 
@@ -452,6 +525,48 @@ struct RunSettings {
   }
 };
 
+struct Regime {
+  std::string name;
+  double days = 0;
+  std::vector<double> next;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, name); break;
+        case 2: r.one(wire, days); break;
+        case 3: r.many(wire, next); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, name);
+    w.one(2, days);
+    w.many(3, next);
+  }
+};
+
+struct Uncertain {
+  uint32_t id = 0;
+  std::string name;
+  std::vector<double> draws;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, id); break;
+        case 2: r.one(wire, name); break;
+        case 3: r.many(wire, draws); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, id);
+    w.one(2, name);
+    w.many(3, draws);
+  }
+};
+
 struct Study {
   std::string name;
   std::vector<Bus> buses;
@@ -463,6 +578,10 @@ struct Study {
   std::vector<Condition> targets;
   std::vector<Condition> givens;
   RunSettings run;
+  std::vector<Regime> regimes;
+  uint32_t start_regime = 0;
+  std::vector<Uncertain> uncertain;
+  double regime_hours = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -477,6 +596,10 @@ struct Study {
         case 8: r.many(wire, targets); break;
         case 9: r.many(wire, givens); break;
         case 10: r.one(wire, run); break;
+        case 11: r.many(wire, regimes); break;
+        case 12: r.one(wire, start_regime); break;
+        case 13: r.many(wire, uncertain); break;
+        case 14: r.one(wire, regime_hours); break;
         default: r.skip(wire);
       }
   }
@@ -491,6 +614,10 @@ struct Study {
     w.many(8, targets);
     w.many(9, givens);
     w.one(10, run);
+    w.many(11, regimes);
+    w.one(12, start_regime);
+    w.many(13, uncertain);
+    w.one(14, regime_hours);
   }
 };
 
@@ -659,6 +786,57 @@ struct Response {
   }
 };
 
+struct Factors {
+  uint32_t driver = 0;
+  uint32_t summary = 0;  // Summary
+  std::vector<double> edge;
+  std::vector<double> stress;
+  std::vector<double> success;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, driver); break;
+        case 2: r.one(wire, summary); break;
+        case 3: r.many(wire, edge); break;
+        case 4: r.many(wire, stress); break;
+        case 5: r.many(wire, success); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, driver);
+    w.one(2, summary);
+    w.many(3, edge);
+    w.many(4, stress);
+    w.many(5, success);
+  }
+};
+
+struct Credible {
+  double low = 0;
+  double high = 0;
+  double parameter_sd = 0;
+  double sampling_error = 0;
+  void read(Reader &r) {
+    uint32_t field, wire;
+    while (r.next(field, wire))
+      switch (field) {
+        case 1: r.one(wire, low); break;
+        case 2: r.one(wire, high); break;
+        case 3: r.one(wire, parameter_sd); break;
+        case 4: r.one(wire, sampling_error); break;
+        default: r.skip(wire);
+      }
+  }
+  void write(Writer &w) const {
+    w.one(1, low);
+    w.one(2, high);
+    w.one(3, parameter_sd);
+    w.one(4, sampling_error);
+  }
+};
+
 struct Result {
   Estimate joint;
   std::vector<Estimate> targets;
@@ -680,6 +858,11 @@ struct Result {
   Estimate collapse;
   std::vector<Outcome> outcomes;
   std::vector<Response> responses;
+  Estimate both;
+  Credible joint_range;
+  Credible given_range;
+  Credible both_range;
+  std::vector<Factors> factors;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -704,6 +887,11 @@ struct Result {
         case 18: r.one(wire, collapse); break;
         case 19: r.many(wire, outcomes); break;
         case 20: r.many(wire, responses); break;
+        case 21: r.one(wire, both); break;
+        case 22: r.one(wire, joint_range); break;
+        case 23: r.one(wire, given_range); break;
+        case 24: r.one(wire, both_range); break;
+        case 25: r.many(wire, factors); break;
         default: r.skip(wire);
       }
   }
@@ -728,6 +916,11 @@ struct Result {
     w.one(18, collapse);
     w.many(19, outcomes);
     w.many(20, responses);
+    w.one(21, both);
+    w.one(22, joint_range);
+    w.one(23, given_range);
+    w.one(24, both_range);
+    w.many(25, factors);
   }
 };
 
@@ -778,6 +971,8 @@ struct FitRequest {
   std::string maintenance;
   std::string covariate;
   double limit = 0;
+  uint32_t movement = 0;  // Movement
+  bool yearly = false;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -792,6 +987,8 @@ struct FitRequest {
         case 8: r.one(wire, maintenance); break;
         case 9: r.one(wire, covariate); break;
         case 10: r.one(wire, limit); break;
+        case 11: r.one(wire, movement); break;
+        case 12: r.one(wire, yearly); break;
         default: r.skip(wire);
       }
   }
@@ -806,6 +1003,8 @@ struct FitRequest {
     w.one(8, maintenance);
     w.one(9, covariate);
     w.one(10, limit);
+    w.one(11, movement);
+    w.one(12, yearly);
   }
 };
 
@@ -895,6 +1094,8 @@ struct FitResult {
   Reliability wear;
   std::vector<WornUnit> units;
   std::vector<Parameter> parameters;
+  std::vector<Regime> regimes;
+  double regime_hours = 0;
   void read(Reader &r) {
     uint32_t field, wire;
     while (r.next(field, wire))
@@ -915,6 +1116,8 @@ struct FitResult {
         case 14: r.one(wire, wear); break;
         case 15: r.many(wire, units); break;
         case 16: r.many(wire, parameters); break;
+        case 17: r.many(wire, regimes); break;
+        case 18: r.one(wire, regime_hours); break;
         default: r.skip(wire);
       }
   }
@@ -935,6 +1138,8 @@ struct FitResult {
     w.one(14, wear);
     w.many(15, units);
     w.many(16, parameters);
+    w.many(17, regimes);
+    w.one(18, regime_hours);
   }
 };
 

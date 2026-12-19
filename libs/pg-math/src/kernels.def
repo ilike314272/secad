@@ -92,3 +92,12 @@ K(void, dcrps_normal, (size_t n, const double *mu, const double *sigma, const do
 K(void, dadam, (size_t n, const double *g, double *m, double *v, double *p, double lr, double b1, double b2, double eps, uint64_t t), (n, g, m, v, p, lr, b1, b2, eps, t))
 K(void, sadam, (size_t n, const float *g, float *m, float *v, float *p, float lr, float b1, float b2, float eps, uint64_t t), (n, g, m, v, p, lr, b1, b2, eps, t))
 K(void, dkalman_step, (size_t n, const double *z, const double *q, const double *r, double *mean, double *var, double *loglik), (n, z, q, r, mean, var, loglik))
+
+K(void, dmilstein_step, (size_t n, double dt, const double *drift, const double *diffusion, const double *slope, const double *z, double *y), (n, dt, drift, diffusion, slope, z, y))
+K(void, djump_add, (size_t n, double chance, double mean, double sd, const double *u, const double *z, double *y), (n, chance, mean, sd, u, z, y))
+K(void, dregime_next, (size_t n, size_t k, const double *cumulative, const double *u, double *state), (n, k, cumulative, u, state))
+K(void, dswitch_step, (size_t n, size_t k, const double *state, const double *b, const double *level, const double *sd, const double *z, double *y), (n, k, state, b, level, sd, z, y))
+K(void, dgarch_step, (size_t n, const double c[4], const double *z, double *h, double *e), (n, c, z, h, e))
+K(void, dgarch_nll, (size_t steps, size_t lanes, const double *x, const double *par, double h0, double *nll, double *grad), (steps, lanes, x, par, h0, nll, grad))
+K(void, dhmm_smooth, (size_t steps, size_t k, size_t lanes, const double *start, const double *move, const double *logdens, double *alpha, double *gamma, double *pairs, double *loglik), (steps, k, lanes, start, move, logdens, alpha, gamma, pairs, loglik))
+K(double, dnegbin_nll, (size_t n, const double *eta, const double *y, double kappa, double *grad, double *by_kappa), (n, eta, y, kappa, grad, by_kappa))

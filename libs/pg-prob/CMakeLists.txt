@@ -1,5 +1,5 @@
 # pg-prob: probability models. A static library for pg-mc, and the same code as a shared one for Python.
-set(sources src/distributions.cpp src/processes.cpp)
+set(sources src/distributions.cpp src/processes.cpp src/learning.cpp)
 add_library(pg_prob STATIC ${sources})
 add_library(pg::prob ALIAS pg_prob)
 add_library(pg_prob_shared SHARED ${sources})

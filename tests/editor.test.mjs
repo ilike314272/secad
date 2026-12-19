@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { Doc, FAMILIES, assume, describe, emptyStudy, layout, pick, typical } from "../apps/web/model.js";
+import { CLUSTERED, Doc, FAMILIES, PLAIN, SWITCHING, addRegime, applyFit, assume, describe, emptyStudy, layout, move, movement, pick, removeRegime, typical } from "../apps/web/model.js";
 import { BranchKind, Quantity } from "../apps/web/schema.js";
 import { create, decode, encode } from "../apps/web/wire.js";
 
@@ -91,6 +91,36 @@ test("changing the distribution of a driver keeps its centre", () => {
     assume(d, 0);
     assert.ok(Math.abs(d.mean - start) < 0.6 && d.sigma === 3 && d.distribution.family === 0);
   }
+});
+
+test("drivers keep in step with the regimes of the study", () => {
+  const s = emptyStudy(), [d] = s.drivers, is = (n) => create("Condition", { quantity: Quantity.REGIME, comparison: 2, threshold: n, upper: n });
+  move(s, d, SWITCHING);
+  assert.deepEqual([movement(d), s.regimes.length, d.regimes.length, d.regimes[0].sigma], [SWITCHING, 2, 2, d.sigma]);
+  addRegime(s);
+  assert.equal(d.regimes.length, 3);
+  s.targets = [is(2), is(3)];
+  s.start_regime = 3;
+  assert.equal(describe({ study: s, find() {} }, s.targets[1]), "the regime is Regime 3 at some point");
+  removeRegime(s, 1);
+  assert.deepEqual([d.regimes.length, s.start_regime, s.targets.map((c) => [c.threshold, c.upper])], [2, 2, [[2, 2]]]);
+  s.regimes.forEach((r, i) => { r.next = i ? [0.3, 0.7] : [0.8, 0.2]; });
+  s.regime_hours = 24;
+  addRegime(s);
+  for (const r of s.regimes) assert.equal(r.next.length, 3);
+  move(s, d, CLUSTERED);
+  assert.deepEqual([movement(d), d.regimes.length, d.garch.hours], [CLUSTERED, 0, s.run.hours_per_step]);
+  move(s, d, PLAIN);
+  assert.equal(movement(d), PLAIN);
+});
+
+test("a fit with regimes replaces those of the study", () => {
+  const s = emptyStudy(), [d] = s.drivers, other = create("Driver", { id: 2, name: "Wind" });
+  s.drivers.push(other);
+  move(s, other, SWITCHING);
+  const fit = create("FitResult", { driver: create("Driver", { mean: 7, regimes: [1, 2, 3].map((level) => create("DriverRegime", { level })) }), regimes: [1, 2, 3].map(() => create("Regime", { next: [1, 1, 1] })), regime_hours: 24 });
+  assert.deepEqual(applyFit(s, d, fit), [other]);
+  assert.deepEqual([s.regimes.length, s.regime_hours, d.mean, d.name, d.regimes.length, other.regimes.length], [3, 24, 7, "Temperature", 3, 0]);
 });
 
 test("a new study is complete enough to run once it has a network", () => {

@@ -1,4 +1,5 @@
 """The web server over real sockets: normal use, hostile input, and several requests at once."""
+import math
 import asyncio
 import gzip
 import http.client
@@ -114,6 +115,26 @@ class Server(unittest.TestCase):
         s.drivers[1].distribution.CopyFrom(r.driver.distribution)
         s.run.scenarios = 500
         self.assertEqual(self.ask("POST", "/api/run", s.SerializeToString(), PROTOBUF)[0], 200)
+        # A daily series that switches between two regimes around a yearly cycle.
+        level, x, at, rows = (-6.0, 2.0), 0.0, 0, ["date,low"]
+        for i in range(2000):
+            at = at if rng.random() < (0.8, 0.93)[at] else 1 - at
+            x = level[at] + 0.4 * (x - level[at]) + 2 * rng.standard_normal()
+            rows.append(f"{np.datetime64('2015-01-01') + i},{10 + 12 * math.cos((i % 365.25 - 200) * 2 * math.pi / 365.25) + x:.2f}")
+        r = ask(csv="\n".join(rows), movement=pb.BEST, yearly=True)
+        self.assertEqual((len(r.regimes), len(r.driver.regimes), r.regime_hours, r.candidates[0].name), (2, 2, 24, "2 regimes"))
+        self.assertLess(abs(r.driver.yearly_swing - 12), 1)
+        np.testing.assert_allclose(r.seen, r.expected, atol=0.03)
+        s = pb.Study(regimes=r.regimes, regime_hours=r.regime_hours)
+        s.buses.add(id=1)
+        s.drivers.add().CopyFrom(r.driver)
+        s.drivers[0].id = 1
+        s.targets.add(quantity=pb.DRIVER_VALUE, element=1)
+        s.run.scenarios, s.run.steps, s.run.hours_per_step = 500, 5, 24
+        self.assertEqual(self.ask("POST", "/api/run", s.SerializeToString(), PROTOBUF)[0], 200)
+        g = ask(csv="\n".join(rows), movement=pb.GARCH, yearly=True)
+        self.assertEqual((g.driver.garch.hours, len(g.regimes)), (24, 0))
+        self.assertEqual(ask(csv="hour,x\n" + "\n".join(f"{i},{i % 7}" for i in range(400)), yearly=True), (422, "A yearly cycle needs a column of dates"))
         rows = ["day,loss,unit,load"]
         for u, rate in (("T1", 0.02), ("T2", 0.06)):
             y = 1.0

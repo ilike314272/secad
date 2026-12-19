@@ -2,7 +2,7 @@
 import { FAMILIES } from "./model.js";
 import { chart } from "./charts.js";
 import { h, number, percent } from "./panels.js";
-import { Model } from "./schema.js";
+import { Model, Movement } from "./schema.js";
 import { create, decode, encode } from "./wire.js";
 
 const SHAPES = [["auto", "Best of all shapes"], ["normal", "Normal"], ["empirical", "The data's own shape"], ["lognormal", "Lognormal"], ["weibull", "Weibull"], ["gamma", "Gamma"], ["gumbel", "Gumbel"], ["gev", "Extreme value"], ["student", "Student"]];
@@ -10,7 +10,7 @@ const NAMES = Object.fromEntries(SHAPES);
 const LIMIT = 7.5e6;  // the server takes 8 MB
 const days = (v) => Number.isFinite(v) ? `${Math.round(v).toLocaleString()} days` : "maybe never";
 
-/** Opens the dialog for a driver, or for a component's reliability. `done` is called after the fit has been copied into it. */
+/** Opens the dialog for a driver, or for a component's reliability. A wear model is copied into it; `done` gets the result of either. */
 export function fitDialog(model, target, title, api, done) {
   const wear = model === Model.WEAR_MODEL, dialog = document.getElementById("model");
   const q = create("FitRequest", { model, distribution: "auto", limit: wear ? target.wear_limit : 0 });
@@ -57,8 +57,8 @@ export function fitDialog(model, target, title, api, done) {
     }
   }
   function choice(label, key, list) {
-    const s = h("select", { onchange: () => { q[key] = s.value; ask(); } }, list.map(([v, t]) => h("option", { value: v }, t)));
-    s.value = q[key];
+    const s = h("select", { onchange: () => { q[key] = typeof q[key] === "number" ? +s.value : s.value; ask(); } }, list.map(([v, t]) => h("option", { value: v }, t)));
+    s.value = String(q[key]);
     return h("label", { class: "field" }, h("span", {}, label), s);
   }
   function controls() {
@@ -70,25 +70,30 @@ export function fitDialog(model, target, title, api, done) {
         choice("Remove the effect of", "covariate", [...none("Nothing"), ...names(result.columns.filter((c) => c !== q.column))]),
         h("label", { class: "field" }, h("span", {}, "Worn out at"), h("input", { type: "number", min: "0", step: "any", value: String(q.limit), onchange: (e) => { const v = e.target.valueAsNumber; if (v >= 0) { q.limit = v; ask(); } } })),
       ] : [
-        choice("Shape of the deviation", "distribution", SHAPES),
+        choice("Deviation moves as", "movement", [[Movement.PLAIN, "One process"], [Movement.REGIMES, "Regimes that switch"], [Movement.GARCH, "Bursts (GARCH)"], [Movement.BEST, "Whichever fits best"]]),
+        ...(q.movement === Movement.PLAIN && !q.yearly ? [choice("Shape of the deviation", "distribution", SHAPES)] : []),
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: !q.no_cycle, onchange: (e) => { q.no_cycle = !e.target.checked; ask(); } }), "With a daily cycle"),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: q.yearly, onchange: (e) => { q.yearly = e.target.checked; ask(); } }), "With a yearly cycle"),
       ]));
     options.querySelectorAll("select, input")[focus]?.focus();
   }
   const table = (head, rows) => h("table", {}, h("thead", {}, h("tr", {}, head.map((t) => h("th", { scope: "col" }, t)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))));
   function show() {
     const r = result;
-    status.textContent = `${r.count.toLocaleString()} ${wear ? "readings" : "values"}, times from “${r.time}”.${wear ? "" : ` They tell as much as ${Math.round(r.effective).toLocaleString()} independent ones.`}`;
+    const moving = !wear && (q.movement !== Movement.PLAIN || q.yearly);
+    status.textContent = `${r.count.toLocaleString()} ${wear ? "readings" : "values"}, times from “${r.time}”.${wear || moving ? "" : ` They tell as much as ${Math.round(r.effective).toLocaleString()} independent ones.`}`;
     const out = [table(["", "Estimate", "Standard error"], r.parameters.map((p) => [p.name, number(p.value), p.error ? `± ${number(p.error, 2)}` : "–"]))];
     if (!wear) {
       const width = (r.high - r.low) / r.seen.length, x = r.seen.map((_, i) => r.low + (i + 0.5) * width), fitted = r.expected.length > 0;
-      out.unshift(h("h3", {}, `Distribution: ${FAMILIES[r.driver.distribution.family].label.split(" (")[0].toLowerCase()}`),
+      out.unshift(h("h3", {}, moving ? `Movement: ${r.candidates.find((c) => (c.name === "GARCH") === r.driver.garch.hours > 0 && (c.name[0] === String(r.regimes.length)) === r.regimes.length > 0).name}` : `Distribution: ${FAMILIES[r.driver.distribution.family].label.split(" (")[0].toLowerCase()}`),
         chart({ x, bars: r.seen, lines: fitted ? [{ y: r.expected, class: "curve second" }] : [], yRange: [0, Math.max(...r.seen, ...r.expected)], xText: (v) => number(v), yText: percent, label: "Distribution of the data", height: 130,
-          rest: "Share of values in each range, without the daily cycle", say: (i) => `${number(x[i] - width / 2)} to ${number(x[i] + width / 2)}: ${percent(r.seen[i])} of the data${fitted ? `, ${percent(r.expected[i])} by the fit` : ""}` }),
+          rest: moving ? "Share of deviations from the cycles in each range" : "Share of values in each range, without the daily cycle", say: (i) => `${number(x[i] - width / 2)} to ${number(x[i] + width / 2)}: ${percent(r.seen[i])} of the data${fitted ? `, ${percent(r.expected[i])} by the fit` : ""}` }),
         fitted ? h("p", { class: "key" }, h("i"), "Data", h("i", { class: "dash second" }), "Fit") : null);
       const off = Math.abs(r.coverage - 0.9) > 0.07;
-      if (r.coverage >= 0) out.push(h("p", { class: off ? "notice" : "hint" }, `A 90% band fitted on the first 70% of the data covers ${percent(r.coverage)} of the rest.${off ? " The data may drift or have a yearly cycle, which this model does not have." : ""}`));
-      if (r.candidates.length > 1) out.push(h("details", {}, h("summary", {}, "Compare shapes"), table(["Shape", "AIC above the best", "Largest gap"], r.candidates.map((c) => [NAMES[c.name] ?? c.name, (c.aic - r.candidates[0].aic).toFixed(1), percent(c.distance)]))));
+      if (r.coverage >= 0) out.push(h("p", { class: off ? "notice" : "hint" }, `A 90% band ${moving ? "for the next value, " : ""}fitted on the first 70% of the data covers ${percent(r.coverage)} of the rest.${off && !moving ? " The data may drift or have a yearly cycle." : ""}`));
+      if (r.regimes.length) out.push(table(["Regime", "From average", "Spread", "Days at a time"], r.regimes.map((g, i) => [g.name, number(r.driver.regimes[i].level, 3), number(r.driver.regimes[i].sigma, 3), number(g.days, 3)])),
+        h("p", { class: "hint" }, "Using it replaces the regimes of the study."));
+      if (r.candidates.length > 1) out.push(h("details", {}, h("summary", {}, moving ? "Compare movements" : "Compare shapes"), table([moving ? "Movement" : "Shape", `${moving ? "BIC" : "AIC"} above the best`, "Largest gap"], r.candidates.map((c) => [NAMES[c.name] ?? c.name, (c.aic - r.candidates[0].aic).toFixed(1), percent(c.distance)]))));
     } else {
       const left = h("p"), pick = h("select", { onchange: () => { chosen = +pick.value; life(); } }, r.units.map((u, i) => h("option", { value: String(i) }, u.name || "a new unit")));
       const life = () => {
@@ -107,10 +112,8 @@ export function fitDialog(model, target, title, api, done) {
     if (wear) {
       const u = r.units[chosen];
       Object.assign(target, { wear_process: r.wear.wear_process, wear_per_day: u.rate, wear_per_day_error: u.error, wear_sigma: r.wear.wear_sigma, wear_limit: q.limit, initial_wear: u.last, wear_effect: 0 });
-    } else {
-      for (const k of ["mean", "daily_swing", "peak_hour", "sigma", "reversion_hours", "distribution"]) target[k] = r.driver[k];
     }
     dialog.close();
-    done();
+    done(r);
   }
 }

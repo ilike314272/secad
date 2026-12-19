@@ -3,11 +3,12 @@ export const BranchKind = Object.freeze({"LINE": 0, "TRANSFORMER": 1});
 export const WearProcess = Object.freeze({"WIENER": 0, "GAMMA_PROCESS": 1});
 export const Side = Object.freeze({"BOTH": 0, "ABOVE": 1, "BELOW": 2});
 export const Family = Object.freeze({"NORMAL": 0, "LOGNORMAL": 1, "WEIBULL": 2, "GAMMA": 3, "GUMBEL": 4, "EXTREME_VALUE": 5, "PARETO": 6, "STUDENT": 7, "EMPIRICAL": 8});
-export const Quantity = Object.freeze({"BRANCH_LOADING": 0, "BRANCH_TEMPERATURE": 1, "BRANCH_OUT": 2, "GENERATOR_OUT": 3, "GENERATORS_OUT": 4, "BRANCHES_OUT": 5, "UNSERVED_MW": 6, "DRIVER_VALUE": 7, "GENERATOR_WEAR": 8, "BRANCH_WEAR": 9, "BUS_VOLTAGE": 10, "VOLTAGE_COLLAPSE": 11});
+export const Quantity = Object.freeze({"BRANCH_LOADING": 0, "BRANCH_TEMPERATURE": 1, "BRANCH_OUT": 2, "GENERATOR_OUT": 3, "GENERATORS_OUT": 4, "BRANCHES_OUT": 5, "UNSERVED_MW": 6, "DRIVER_VALUE": 7, "GENERATOR_WEAR": 8, "BRANCH_WEAR": 9, "BUS_VOLTAGE": 10, "VOLTAGE_COLLAPSE": 11, "REGIME": 12});
 export const Comparison = Object.freeze({"AT_LEAST": 0, "AT_MOST": 1, "BETWEEN": 2});
 export const When = Object.freeze({"ANY_STEP": 0, "EVERY_STEP": 1, "LAST_STEP": 2});
 export const Summary = Object.freeze({"MEAN": 0, "LOWEST": 1, "HIGHEST": 2});
 export const Model = Object.freeze({"DRIVER_MODEL": 0, "WEAR_MODEL": 1});
+export const Movement = Object.freeze({"PLAIN": 0, "REGIMES": 1, "GARCH": 2, "BEST": 3});
 
 // message -> [field number, name, type, repeated]
 export const schema = {
@@ -22,6 +23,20 @@ export const schema = {
     [8, "targets", "Condition", true],
     [9, "givens", "Condition", true],
     [10, "run", "RunSettings", false],
+    [11, "regimes", "Regime", true],
+    [12, "start_regime", "uint32", false],
+    [13, "uncertain", "Uncertain", true],
+    [14, "regime_hours", "double", false],
+  ],
+  Regime: [
+    [1, "name", "string", false],
+    [2, "days", "double", false],
+    [3, "next", "double", true],
+  ],
+  Uncertain: [
+    [1, "id", "uint32", false],
+    [2, "name", "string", false],
+    [3, "draws", "double", true],
   ],
   Bus: [
     [1, "id", "uint32", false],
@@ -87,6 +102,7 @@ export const schema = {
     [9, "wear_process", "uint32", false],
     [10, "wear_limit", "double", false],
     [11, "wear_per_day_error", "double", false],
+    [12, "uncertain", "uint32", false],
   ],
   Thermal: [
     [1, "ambient_driver", "uint32", false],
@@ -100,6 +116,7 @@ export const schema = {
     [2, "coefficient", "double", false],
     [3, "reference", "double", false],
     [4, "side", "uint32", false],
+    [5, "uncertain", "uint32", false],
   ],
   Distribution: [
     [1, "family", "uint32", false],
@@ -107,6 +124,17 @@ export const schema = {
     [3, "scale", "double", false],
     [4, "shape", "double", false],
     [5, "quantiles", "double", true],
+  ],
+  DriverRegime: [
+    [1, "level", "double", false],
+    [2, "sigma", "double", false],
+    [3, "reversion_hours", "double", false],
+  ],
+  Garch: [
+    [1, "alpha", "double", false],
+    [2, "beta", "double", false],
+    [3, "gamma", "double", false],
+    [4, "hours", "double", false],
   ],
   Driver: [
     [1, "id", "uint32", false],
@@ -122,6 +150,13 @@ export const schema = {
     [11, "observed", "double", true],
     [12, "shift", "double", false],
     [13, "distribution", "Distribution", false],
+    [14, "yearly_swing", "double", false],
+    [15, "yearly_peak_day", "double", false],
+    [16, "spread_swing", "double", false],
+    [17, "spread_peak_day", "double", false],
+    [18, "regimes", "DriverRegime", true],
+    [19, "garch", "Garch", false],
+    [20, "uncertain", "uint32", false],
   ],
   Correlation: [
     [1, "a", "uint32", false],
@@ -186,6 +221,19 @@ export const schema = {
     [4, "value", "double", true],
     [5, "probability", "double", true],
   ],
+  Factors: [
+    [1, "driver", "uint32", false],
+    [2, "summary", "uint32", false],
+    [3, "edge", "double", true],
+    [4, "stress", "double", true],
+    [5, "success", "double", true],
+  ],
+  Credible: [
+    [1, "low", "double", false],
+    [2, "high", "double", false],
+    [3, "parameter_sd", "double", false],
+    [4, "sampling_error", "double", false],
+  ],
   Result: [
     [1, "joint", "Estimate", false],
     [2, "targets", "Estimate", true],
@@ -207,6 +255,11 @@ export const schema = {
     [18, "collapse", "Estimate", false],
     [19, "outcomes", "Outcome", true],
     [20, "responses", "Response", true],
+    [21, "both", "Estimate", false],
+    [22, "joint_range", "Credible", false],
+    [23, "given_range", "Credible", false],
+    [24, "both_range", "Credible", false],
+    [25, "factors", "Factors", true],
   ],
   StudyInfo: [
     [1, "name", "string", false],
@@ -227,6 +280,8 @@ export const schema = {
     [8, "maintenance", "string", false],
     [9, "covariate", "string", false],
     [10, "limit", "double", false],
+    [11, "movement", "uint32", false],
+    [12, "yearly", "bool", false],
   ],
   Parameter: [
     [1, "name", "string", false],
@@ -262,5 +317,7 @@ export const schema = {
     [14, "wear", "Reliability", false],
     [15, "units", "WornUnit", true],
     [16, "parameters", "Parameter", true],
+    [17, "regimes", "Regime", true],
+    [18, "regime_hours", "double", false],
   ],
 };

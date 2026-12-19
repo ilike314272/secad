@@ -130,6 +130,7 @@ export const QUANTITIES = {
   [Quantity.BRANCH_WEAR]: { label: "Line wear", kind: "branch" },
   [Quantity.BUS_VOLTAGE]: { label: "Voltage", kind: "bus", optional: "the lowest bus", unit: "pu", ac: true },
   [Quantity.VOLTAGE_COLLAPSE]: { label: "Voltage collapse", ac: true, happens: true },
+  [Quantity.REGIME]: { label: "Weather regime", regime: true },
 };
 export const WHEN = { [When.ANY_STEP]: "at some point", [When.EVERY_STEP]: "the whole time", [When.LAST_STEP]: "at the end" };
 
@@ -140,12 +141,63 @@ export function describe(doc, c) {
   const q = QUANTITIES[c.quantity], item = c.element ? doc.find(q.kind, c.element) : null;
   const name = item ? item.name : c.element ? "a deleted element" : "";
   const unit = c.quantity === Quantity.DRIVER_VALUE ? item?.unit ?? "" : q.unit ?? "";
+  if (q.regime) return `the regime is ${doc.study.regimes[c.threshold - 1]?.name ?? "a deleted one"} ${WHEN[c.when]}`;
   if (q.happens) return `${c.comparison === Comparison.AT_LEAST ? "" : "no "}${q.label.toLowerCase()} ${WHEN[c.when]}`;
   if (q.flag) return `${name} is ${c.comparison === Comparison.AT_LEAST ? "out" : "in service"} ${WHEN[c.when]}`;
   const number = (v) => String(+(v * (q.scale ?? 1)).toPrecision(6));
   const value = c.comparison === Comparison.BETWEEN ? `between ${number(c.threshold)} and ${number(c.upper)}` : `${c.comparison === Comparison.AT_LEAST ? "≥" : "≤"} ${number(c.threshold)}`;
   const subject = c.quantity === Quantity.DRIVER_VALUE ? name : name ? `${q.label.toLowerCase()} of ${name}` : q.label.toLowerCase();
   return `${subject} ${value}${unit === "%" || !unit ? unit : " " + unit} ${WHEN[c.when]}`;
+}
+
+// --- how drivers move -----------------------------------------------------------------------------------
+
+export const PLAIN = 0, SWITCHING = 1, CLUSTERED = 2, MAX_REGIMES = 8;
+export const movement = (d) => d.regimes.length ? SWITCHING : d.garch.alpha || d.garch.beta || d.garch.gamma ? CLUSTERED : PLAIN;
+/** Change how a driver moves, starting from about the same spread. A study without regimes gets two. */
+export function move(study, d, kind) {
+  if (kind === movement(d)) return;
+  if (d.distribution.family !== Family.NORMAL) assume(d, Family.NORMAL);
+  d.garch = create("Garch", kind === CLUSTERED ? { alpha: 0.1, beta: 0.8, hours: study.run.hours_per_step } : {});
+  d.regimes = [];
+  if (kind !== SWITCHING) return;
+  d.observed = [];
+  if (!study.regimes.length) {
+    study.regimes = [["Usual", 10], ["Spell", 3]].map(([name, days]) => create("Regime", { name, days }));
+    study.regime_hours = 0;
+  }
+  d.regimes = study.regimes.map(() => create("DriverRegime", { sigma: d.sigma, reversion_hours: d.reversion_hours }));
+}
+export function addRegime(study) {
+  const daily = study.regime_hours > 0, n = study.regimes.length;
+  study.regimes.push(create("Regime", { name: `Regime ${n + 1}`, days: 3, next: daily ? [...Array(n).fill(0.1), 1 - 0.1 * n] : study.regimes.some((r) => r.next.length) ? Array(n + 1).fill(1) : [] }));
+  for (const r of study.regimes.slice(0, n)) if (r.next.length) r.next.push(daily ? 0.1 : 1);
+  for (const d of study.drivers) if (d.regimes.length) d.regimes.push(create("DriverRegime", { sigma: d.regimes[0].sigma, reversion_hours: d.regimes[0].reversion_hours }));
+}
+export function removeRegime(study, i) {
+  study.regimes.splice(i, 1);
+  for (const r of study.regimes) if (r.next.length) r.next.splice(i, 1);
+  for (const d of study.drivers) if (d.regimes.length) d.regimes.splice(i, 1);
+  if (study.start_regime === i + 1) study.start_regime = 0; else if (study.start_regime > i + 1) study.start_regime -= 1;
+  const gone = (c) => c.quantity === Quantity.REGIME && c.threshold === i + 1;
+  for (const list of ["targets", "givens"]) {
+    study[list] = study[list].filter((c) => !gone(c));
+    for (const c of study[list]) if (c.quantity === Quantity.REGIME && c.threshold > i + 1) c.threshold -= 1, c.upper -= 1;
+  }
+}
+/** Copy a fitted driver into the study. Its regimes become those of the study; returns the other drivers that had to give theirs up. */
+export function applyFit(study, d, r) {
+  for (const k of ["mean", "daily_swing", "peak_hour", "sigma", "reversion_hours", "distribution", "yearly_swing", "yearly_peak_day", "spread_swing", "spread_peak_day", "regimes", "garch"]) d[k] = r.driver[k];
+  d.uncertain = 0;  // it was about the old average
+  if (!r.regimes.length) return [];
+  d.observed = [];
+  const others = study.drivers.filter((o) => o !== d && o.regimes.length);
+  for (const o of others) o.regimes = [];
+  study.regimes = r.regimes;
+  study.regime_hours = r.regime_hours;
+  study.start_regime = 0;
+  for (const list of ["targets", "givens"]) study[list] = study[list].filter((c) => c.quantity !== Quantity.REGIME);
+  return others;
 }
 
 /** The shapes a driver can have, and the names of their numbers: location, scale, shape. */

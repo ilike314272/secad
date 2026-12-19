@@ -292,6 +292,7 @@ const browse = attempt(async () => {
     h("button", { type: "button", class: "quiet", "aria-label": `Delete ${s.name}`, onclick: attempt(async () => { $("open").close(); if (await confirmed(`Delete the saved study “${s.name}”? This cannot be undone.`, "Delete")) { await api("DELETE", `/api/studies/${encodeURIComponent(s.name)}`); if (savedAs === s.name) savedAs = savedText = null; } browse(); }) }, "Delete"))));
   $("none").hidden = studies.length > 0;
   $("example").onclick = load("/examples/nine-bus.pgstudy", null);
+  $("kentucky").onclick = load("/examples/kentucky.pgstudy", null);
   if (!$("open").open) $("open").showModal();
 });
 $("new").addEventListener("click", attempt(async () => { if (await mayReplace()) open(emptyStudy(), null); }));

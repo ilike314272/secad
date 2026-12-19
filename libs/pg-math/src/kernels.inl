@@ -577,6 +577,7 @@ static void dkalman_step(size_t n, const double *z, const double *q, const doubl
     });
 }
 #include "lanes.inl"
+#include "process.inl"
 #undef BODY
 #undef ADD
 }  // namespace PGM_ISA

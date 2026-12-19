@@ -19,6 +19,28 @@ message Study {
   repeated Condition targets = 8;
   repeated Condition givens = 9;
   RunSettings run = 10;
+  repeated Regime regimes = 11;      // at most 8; the weather is in one of them at any time
+  uint32 start_regime = 12;          // 1 = the first; 0 = by their long-run shares
+  repeated Uncertain uncertain = 13;
+  double regime_hours = 14;          // 0: regimes change at any time, see Regime. Otherwise they change only every so many hours
+}
+
+// One state of a Markov chain that drivers may follow, such as "cold spell".
+// With regime_hours = 0 the time in it is exponentially distributed. Otherwise `next` holds the chances of every regime, itself
+// included, after regime_hours, and `days` is not used; the step of the study must then be a multiple of regime_hours. Such a
+// chain can also cycle (cold, then recovery, then warm), which the first kind can hardly do.
+message Regime {
+  string name = 1;
+  double days = 2;           // mean time until it ends
+  repeated double next = 3;  // relative chance of each regime to come next; its own entry is ignored, empty = all alike
+}
+
+// A number that the data leave uncertain, as draws of its posterior distribution minus the value in the study. All lists have
+// the same length, and draw i of every list belongs to one set of parameters. Scenario s uses draw s modulo that length.
+message Uncertain {
+  uint32 id = 1;
+  string name = 2;
+  repeated double draws = 3;
 }
 
 // Ids are positive, below 2^28, and unique within each kind of element.
@@ -102,6 +124,7 @@ message Reliability {
   WearProcess wear_process = 9;
   double wear_limit = 10;          // the component fails when its wear reaches this, and a repair sets the wear to 0; 0 = none
   double wear_per_day_error = 11;  // standard error of wear_per_day: each scenario draws its own rate
+  uint32 uncertain = 12;           // id of an Uncertain added to the logarithm of failures_per_year; 0 = none
 }
 
 // Temperature follows ambient + rise_c * loading^exponent with a first-order lag.
@@ -124,6 +147,7 @@ message Effect {
   double coefficient = 2;
   double reference = 3;
   Side side = 4;
+  uint32 uncertain = 5;  // id of an Uncertain added to the coefficient; 0 = none
 }
 
 enum Family {            // location, scale, shape
@@ -147,7 +171,25 @@ message Distribution {
   repeated double quantiles = 5;  // at evenly spaced probabilities from 0 to 1, ascending
 }
 
-// Exogenous: mean + daily cycle + a mean-reverting deviation, Gaussian unless a distribution is given.
+// How a driver's deviation moves while the study's regime with the same position holds.
+message DriverRegime {
+  double level = 1;  // the deviation it reverts to
+  double sigma = 2;  // long-run standard deviation around the level
+  double reversion_hours = 3;
+}
+
+// The variance h of a driver's random steps e, as a multiple of its long-run mean:
+// h = (1 - alpha - beta - gamma / 2) + (alpha + (gamma if e < 0)) e^2 + beta h, with e and h of the step before.
+message Garch {
+  double alpha = 1;
+  double beta = 2;
+  double gamma = 3;
+  double hours = 4;  // the step length it was fitted to; a study with another one is refused
+}
+
+// Exogenous: mean + daily cycle + yearly cycle + spread * deviation, where spread = 1 + spread_swing * cos(yearly) and the deviation
+// reverts to 0. It is Gaussian unless a distribution, regimes or Garch are given, of which a driver can have one.
+// Hour 0 of a study is midnight on 1 January.
 message Driver {
   uint32 id = 1;
   string name = 2;
@@ -162,6 +204,13 @@ message Driver {
   repeated double observed = 11;  // one value per step, last one held; makes this driver a given
   double shift = 12;  // importance sampling: moves the random input by this many sigmas per step
   Distribution distribution = 13;  // replaces sigma
+  double yearly_swing = 14;
+  double yearly_peak_day = 15;  // days after 1 January
+  double spread_swing = 16;     // between -1 and 1
+  double spread_peak_day = 17;
+  repeated DriverRegime regimes = 18;  // one per regime of the study; replaces sigma and reversion_hours
+  Garch garch = 19;
+  uint32 uncertain = 20;        // id of an Uncertain added to the mean; 0 = none. Not used while observed
 }
 
 // Correlation between the random inputs of two drivers. Unlisted pairs are independent.
@@ -184,6 +233,7 @@ enum Quantity {
   BRANCH_WEAR = 9;
   BUS_VOLTAGE = 10;  // per unit; 0 without supply. Without an element: the lowest of all supplied buses
   VOLTAGE_COLLAPSE = 11;  // 1 when no voltage solution exists
+  REGIME = 12;  // position of the present regime: 1 = the first
 }
 
 enum Comparison {
@@ -276,7 +326,25 @@ message Response {
   repeated double probability = 5;
 }
 
-// Everything here is conditional on the givens, except `given` itself.
+// Success and stress by one driver: P(success) = sum over the bins of P(stress in the bin) * P(success | stress in the bin).
+// The givens play no part here.
+message Factors {
+  uint32 driver = 1;
+  Summary summary = 2;
+  repeated double edge = 3;     // one more than there are bins; the outer bins also hold everything beyond their edge
+  repeated double stress = 4;   // P(the driver's summary is in the bin)
+  repeated double success = 5;  // P(all targets hold | it is in the bin); 0 if no scenario was
+}
+
+// What the uncertain numbers add to one probability.
+message Credible {
+  double low = 1;  // 5% and 95% points over the draws, without the noise of a limited number of scenarios
+  double high = 2;
+  double parameter_sd = 3;    // standard deviation over the draws, without that noise
+  double sampling_error = 4;  // standard error due to the number of scenarios alone
+}
+
+// Everything here is conditional on the givens, except `given`, `both`, their ranges, and `factors`.
 message Result {
   Estimate joint = 1;
   repeated Estimate targets = 2;  // each target alone
@@ -298,6 +366,11 @@ message Result {
   Estimate collapse = 18;  // no voltage solution in some step; only with ac
   repeated Outcome outcomes = 19;    // one per target
   repeated Response responses = 20;  // largest share first; empty if success is too rare, or certain
+  Estimate both = 21;                // P(targets and givens) = joint * given
+  Credible joint_range = 22;         // these three only with uncertain numbers
+  Credible given_range = 23;
+  Credible both_range = 24;
+  repeated Factors factors = 25;     // one per driver that varies
 }
 
 message StudyInfo {
@@ -317,6 +390,13 @@ enum Model {
   WEAR_MODEL = 1;
 }
 
+enum Movement {
+  PLAIN = 0;     // a mean-reverting process
+  REGIMES = 1;   // which switches between 2 or 3 regimes
+  GARCH = 2;     // whose random steps are larger after large ones
+  BEST = 3;      // the one with the lowest BIC
+}
+
 message FitRequest {
   string csv = 1;           // column names in the first row
   Model model = 2;
@@ -328,6 +408,8 @@ message FitRequest {
   string maintenance = 8;   // wear: column that is not 0 at the first reading after a reset
   string covariate = 9;     // wear: column whose effect on the reading is removed
   double limit = 10;        // wear: value at which a unit is worn out; 0 = none
+  Movement movement = 11;   // driver; anything but PLAIN needs evenly spaced values and leaves `distribution` out
+  bool yearly = 12;         // driver: with a yearly cycle of the mean and the spread
 }
 
 message Parameter {
@@ -367,4 +449,6 @@ message FitResult {
   Reliability wear = 14;        // wear_per_day, wear_per_day_error, wear_sigma, wear_process
   repeated WornUnit units = 15;
   repeated Parameter parameters = 16;
+  repeated Regime regimes = 17;  // for Study.regimes, if the driver has any
+  double regime_hours = 18;
 }

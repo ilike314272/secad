@@ -19,10 +19,10 @@ export function ticks(low, high, most = 4) {
 }
 
 /**
- * x: one position per point. lines: [{y, class}]. band: [low, high] arrays. bars: one height per point.
+ * x: one position per point. lines: [{y, class}]. band: [low, high] arrays. bars: one height per point; part: the filled part of each.
  * marks: [{x or y, text}] reference lines. say(i): the read-out of point i; rest: the text without a pointer.
  */
-export function chart({ x, lines = [], band, bars, marks = [], yRange, xText = String, yText = String, say, rest, label, height = 120 }) {
+export function chart({ x, lines = [], band, bars, part, marks = [], yRange, xText = String, yText = String, say, rest, label, height = 120 }) {
   const all = [...lines.flatMap((l) => l.y), ...(band ? band.flat() : []), ...(bars ?? []), ...marks.filter((m) => "y" in m).map((m) => m.y)];
   const half = bars && x.length > 1 ? (x[1] - x[0]) / 2 : 0;
   let [y0, y1] = yRange ?? [Math.min(...all), Math.max(...all)], x0 = x[0] - half, x1 = x.at(-1) + half;
@@ -39,7 +39,9 @@ export function chart({ x, lines = [], band, bars, marks = [], yRange, xText = S
   if (band) svg.append(make("polygon", { points: [...path(band[0]), ...path(band[1]).reverse()].join(" "), class: "area" }));
   if (bars) {
     const wide = Math.max(1, Math.min(24, (W - LEFT - RIGHT) / bars.length - 2));
-    bars.forEach((v, i) => { if (v > y0) svg.append(make("rect", { x: px(x[i]) - wide / 2, width: wide, y: py(v), height: py(y0) - py(v), class: "column" })); });
+    const draw = (list, name) => list.forEach((v, i) => { if (v > y0) svg.append(make("rect", { x: px(x[i]) - wide / 2, width: wide, y: py(v), height: py(y0) - py(v), class: name })); });
+    draw(bars, part ? "column whole" : "column");
+    if (part) draw(part, "column");
   }
   for (const m of marks) {
     const across = "y" in m;

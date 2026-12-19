@@ -238,6 +238,32 @@ void pgm_sadam(size_t n, const float *g, float *m, float *v, float *p, float lr,
  * z[i] = NaN means no observation. loglik may be NULL. */
 void pgm_dkalman_step(size_t n, const double *z, const double *q, const double *r, double *mean, double *var, double *loglik);
 
+/* --- random processes: one step for n scenarios -------------------------------------
+ * dy = drift dt + diffusion dW by Milstein's method. slope is the derivative of the diffusion by y; NULL means 0, which is
+ * exact for a diffusion that does not depend on y and otherwise the Euler-Maruyama method. */
+void pgm_dmilstein_step(size_t n, double dt, const double *drift, const double *diffusion, const double *slope, const double *z, double *y);
+/* y += mean + sd z where u < chance: a jump that comes at most once per step */
+void pgm_djump_add(size_t n, double chance, double mean, double sd, const double *u, const double *z, double *y);
+/* Regimes are numbers 0..k-1 held as doubles. cumulative[from * k + to]: running sums of each row of transition chances. */
+void pgm_dregime_next(size_t n, size_t k, const double *cumulative, const double *u, double *state);
+/* y = level + b (y - level) + sd z, with b, level and sd of the scenario's regime: the exact step of a switching OU process */
+void pgm_dswitch_step(size_t n, size_t k, const double *state, const double *b, const double *level, const double *sd, const double *z, double *y);
+/* GARCH(1,1) with a different effect of falls: e = sqrt(h) z, then h = c0 + (c1 + c3 if e < 0) e^2 + c2 h */
+void pgm_dgarch_step(size_t n, const double c[4], const double *z, double *h, double *e);
+
+/* --- learning processes from data ---------------------------------------------------
+ * Negative log likelihood, without its constant, of x[s] = c + phi x[s-1] + e[s], where e is GARCH as above and h starts at h0.
+ * One series, many parameter sets: par and grad are [c, phi, omega, alpha, beta, gamma][lanes]. grad may be NULL. */
+void pgm_dgarch_nll(size_t steps, size_t lanes, const double *x, const double *par, double h0, double *nll, double *grad);
+/* Hidden Markov models with k <= 8 states. start [k][lanes], move [from][to][lanes], logdens, alpha, gamma [steps][k][lanes].
+ * Gives the log likelihood, the chance of each state given the past (alpha) and given all data (gamma), and the expected
+ * number of moves between states, pairs [from][to][lanes]. With gamma NULL only the first two. */
+void pgm_dhmm_smooth(size_t steps, size_t k, size_t lanes, const double *start, const double *move, const double *logdens, double *alpha, double *gamma,
+                     double *pairs, double *loglik);
+/* Counts y with mean m = exp(eta) and variance m + m^2 / kappa (negative binomial: a gamma factor shared by the events of a row).
+ * Returns the sum of (y + kappa) log(m + kappa) - y eta. by_kappa: log(m + kappa) + (y + kappa) / (m + kappa). Both may be NULL. */
+double pgm_dnegbin_nll(size_t n, const double *eta, const double *y, double kappa, double *grad, double *by_kappa);
+
 #ifdef __cplusplus
 }
 #endif

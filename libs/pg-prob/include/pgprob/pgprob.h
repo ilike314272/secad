@@ -77,6 +77,61 @@ PGP_API int pgp_fit_gamma_process(size_t n, const double *days, const double *in
  * first passage, exact in continuous time; gamma = 1: gamma process, whose drift scales all increments. */
 PGP_API int pgp_first_passage(int gamma, double level, double drift, double sigma, double drift_error, size_t n, const double *t, double *p);
 
+/* --- Markov chain Monte Carlo ---------------------------------------------------------------------------------- */
+/* Log density, up to a constant, and its gradient. Return a value that is not finite where the density is 0. */
+typedef double (*pgp_logp)(void *ctx, const double *q, double *grad);
+typedef struct { double step, accept; int divergent, truncated; double leaps; } pgp_chain;  /* truncated: draws that reached max_depth */
+/* The no-U-turn sampler. start: where the density is not 0. chol: lower factor, n x n, of a guess of the covariance, or NULL.
+ * The step size and a full metric are learned in `warmup` draws, which are not returned. out: draws x n. Call it once per chain,
+ * from different threads if you like, with chain below 2^31. */
+PGP_API int pgp_nuts(size_t n, pgp_logp f, void *ctx, const double *start, const double *chol, int warmup, int draws, double target, int max_depth,
+                     uint64_t seed, uint32_t chain, double *out, pgp_chain *stats);
+
+/* Failure counts y in rows of equal numbers sorted by group (rows first[g] to first[g+1] - 1 belong to group g):
+ *   log mean = offset + beta' x + theta_g' z,   theta_gj ~ N(mu_j, tau_j^2),   variance = mean + mean^2 / kappa
+ * beta and mu have normal priors, tau_j a half-normal one of scale `spread`, log kappa ~ N(0, 3^2). x and z: one column after
+ * the other. Parameters: beta, mu, log tau, theta by group, log kappa. */
+typedef struct {
+  size_t rows, shared, varying, groups;
+  const double *x, *z, *offset, *y;
+  const int64_t *first;
+  const double *prior_mean, *prior_sd;  /* shared + varying */
+  double spread;
+} pgp_counts;
+PGP_API size_t pgp_counts_size(const pgp_counts *m);
+PGP_API int pgp_counts_logp(const pgp_counts *m, const double *q, double *logp, double *grad);
+PGP_API int pgp_sample_counts(const pgp_counts *m, const double *start, const double *chol, int warmup, int draws, double target, int max_depth,
+                              uint64_t seed, uint32_t chain, double *out, pgp_chain *stats);
+
+/* Kernels of pg-math for callers that only have this library: pgm_dlgamma, pgm_dhmm_smooth and pgm_dgarch_nll. */
+PGP_API void pgp_log_gamma(size_t n, const double *x, double *y);
+PGP_API int pgp_hmm(size_t steps, size_t k, size_t lanes, const double *start, const double *move, const double *logdens, double *alpha, double *gamma,
+                    double *pairs, double *loglik);
+PGP_API int pgp_garch_nll(size_t steps, size_t lanes, const double *x, const double *par, double h0, double *nll, double *grad);
+
+/* --- neural networks ---------------------------------------------------------------------------------------------- */
+/* width: inputs, hidden units of each tanh layer, 1. The output is eta, to which `offset` is added. Loss: SQUARE (eta - y)^2 / 2,
+ * EVENT the logistic one for y in 0..1, COUNT the Poisson one for a rate exp(eta). x: [row][input]. */
+enum { PGP_LOSS_SQUARE, PGP_LOSS_EVENT, PGP_LOSS_COUNT };
+typedef struct { int loss; size_t batch; int epochs, patience; double rate, decay; uint64_t seed; } pgp_training;
+PGP_API size_t pgp_net_size(size_t layers, const size_t *width);
+PGP_API int pgp_net_eval(size_t layers, const size_t *width, const double *p, size_t n, const double *x, double *y);
+PGP_API int pgp_net_loss(size_t layers, const size_t *width, const double *p, int kind, size_t n, const double *x, const double *offset, const double *y,
+                         double *loss, double *grad);
+/* Adam with a cosine schedule. Starts from random weights and returns the best ones on the held-out rows, or on the training
+ * rows without any. Stops after `patience` epochs without progress. history: [epoch][training loss, held-out loss]. */
+PGP_API int pgp_net_train(size_t layers, const size_t *width, double *p, const pgp_training *t, size_t n, const double *x, const double *offset,
+                          const double *y, size_t held, const double *hx, const double *hoffset, const double *hy, double *history, int *epochs);
+
+/* --- stochastic differential equations ------------------------------------------------------------------------------- */
+/* dy = drift dt + diffusion dW + jumps, for n scenarios at once. `slope` is the derivative of the diffusion by y, 0 on entry.
+ * Return nonzero to stop. */
+typedef int (*pgp_sde_fn)(void *ctx, double t, size_t n, const double *y, double *drift, double *diffusion, double *slope);
+/* Milstein's method with `inner` steps per dt. Jumps of size N(jump_mean, jump_sd^2) come at the rate `jumps`. path: (steps + 1) x n,
+ * the first row given. The draws depend on seed, entity (below 2^28) and scenario number, which starts at `first`. */
+PGP_API int pgp_sde(pgp_sde_fn f, void *ctx, size_t n, size_t steps, size_t inner, double t0, double dt, double jumps, double jump_mean, double jump_sd,
+                    uint64_t seed, uint32_t entity, uint64_t first, double *path);
+
 #ifdef __cplusplus
 }
 #endif

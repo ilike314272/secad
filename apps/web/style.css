@@ -90,6 +90,7 @@ summary { padding: 4px 0; cursor: pointer; font-weight: 600; }
 .chart .mark { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .chart .area { fill: var(--accent); opacity: 0.14; }
 .chart .column { fill: var(--accent); }
+.chart .whole { opacity: 0.3; }
 .chart .curve { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .second { stroke: var(--second); }
 .chart .cursor { stroke: var(--ink); }
@@ -98,6 +99,8 @@ summary { padding: 4px 0; cursor: pointer; font-weight: 600; }
 .key i { width: 14px; height: 10px; border-radius: 2px; background: var(--accent); }
 .key .dash { height: 2px; margin-left: 8px; }
 .key .second { background: var(--second); }
+.key .whole { margin-left: 8px; opacity: 0.3; }
+.product td:first-child { white-space: nowrap; }
 .stack { display: grid; gap: 8px; margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 th, td { padding: 4px 0 4px 8px; border-bottom: 1px solid var(--edge); text-align: right; }

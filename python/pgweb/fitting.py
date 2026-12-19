@@ -4,7 +4,7 @@ import math
 import numpy as np
 
 import pgprob
-from pgprob import series
+from pgprob import series, stress
 
 from . import study_pb2 as pb
 
@@ -31,7 +31,14 @@ def fit(q):
     if np.isfinite(hours).sum() < 2 or np.nanmax(hours) == np.nanmin(hours):
         raise ValueError("The times do not differ")
     out.column = name
-    (wear if q.model == pb.WEAR_MODEL else driver)(q, table, hours, x, out)
+    if q.model == pb.WEAR_MODEL:
+        wear(q, table, hours, x, out)
+    elif q.movement != pb.PLAIN or q.yearly:
+        if q.yearly and (q.time or table.time) not in table.dates:
+            raise ValueError("A yearly cycle needs a column of dates")
+        path(q, hours, x, out)
+    else:
+        driver(q, table, hours, x, out)
     return out
 
 
@@ -62,6 +69,48 @@ def driver(q, table, hours, x, out):
     out.seen.extend((np.histogram(rest, edges)[0] / len(rest)).tolist())
     if f.quantiles is None:
         out.expected.extend(np.diff((f.dist or pgprob.Dist("normal", f.mean, f.sigma)).cdf(edges)).tolist())
+
+
+def path(q, hours, x, out):
+    """A driver that switches between regimes or whose steps follow a GARCH process, with a yearly cycle if asked for."""
+    if q.movement > pb.BEST:
+        raise ValueError("Unknown movement")
+    f = stress.fit_path(hours, x, stress.MOVEMENTS[q.movement], not q.no_cycle, q.yearly)
+    out.count, out.effective, out.coverage = f.count, f.count, f.coverage
+    d, m = out.driver, f.model
+    d.mean, d.daily_swing, d.peak_hour, d.yearly_swing, d.yearly_peak_day, d.spread_swing, d.spread_peak_day = f.mean, f.swing, f.peak % 24, f.yearly, f.yearly_peak, f.spread_swing, f.spread_peak
+    row = lambda name, value: out.parameters.add(name=name, value=value)
+    if isinstance(m, stress.Garch):
+        d.mean += m.mean * f.spread
+        d.sigma, d.reversion_hours = m.sigma * f.spread, -f.step / math.log(m.phi)
+        d.garch.alpha, d.garch.beta, d.garch.gamma, d.garch.hours = m.alpha, m.beta, m.gamma, f.step
+        row("Effect of the last step on the variance", m.alpha)
+        row("The same, more after a fall", m.gamma)
+        row("Variance carried over", m.beta)
+    elif m.k == 1:
+        d.mean += float(m.level[0]) * f.spread
+        d.sigma, d.reversion_hours = float(m.sigma[0]) * f.spread, float(m.reversion[0]) * f.step
+    else:
+        out.regime_hours = f.step
+        for i in range(m.k):
+            out.regimes.add(name=f"Regime {i + 1}", days=float(m.days[i]) * f.step / 24, next=m.move[i])
+            d.regimes.add(level=float(m.level[i]) * f.spread, sigma=float(m.sigma[i]) * f.spread, reversion_hours=float(m.reversion[i]) * f.step)
+    out.parameters.insert(0, pb.Parameter(name="Average", value=d.mean))
+    if f.swing:
+        row("Rise at the daily peak", f.swing)
+    if q.yearly:
+        row("Rise at the yearly peak", f.yearly)
+        row("Day of the yearly peak", f.yearly_peak)
+        row("Yearly change of the spread", f.spread_swing)
+    if not d.regimes:
+        row("Typical deviation", d.sigma)
+        row("Deviation fades over (h)", d.reversion_hours)
+    for name, c in sorted(f.candidates.items(), key=lambda kv: kv[1].bic):
+        out.candidates.add(name=name, aic=c.bic, distance=stress.calibration(c.score(f.u)[1]))
+    out.low, out.high = float(f.u.min() * f.spread), float(f.u.max() * f.spread)
+    edges = np.linspace(out.low, out.high, BINS + 1)
+    out.seen.extend((np.histogram(f.u * f.spread, edges)[0] / len(f.u)).tolist())
+    out.expected.extend((np.histogram(m.simulate(100_000) * f.spread, edges)[0] / 100_000).tolist())
 
 
 def wear(q, table, hours, x, out):
