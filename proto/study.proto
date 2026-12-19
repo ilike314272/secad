@@ -1,0 +1,232 @@
+// A power grid study: the network, what drives it, and the probability question asked of it.
+// The editor writes a Study, the engine returns a Result.
+//
+// After editing, run: python tools/protogen.py
+// Never reuse or renumber a field; saved studies depend on the numbers.
+syntax = "proto3";
+
+package powergrid.v1;
+
+message Study {
+  string name = 1;
+  repeated Bus buses = 2;
+  repeated Branch branches = 3;
+  repeated Generator generators = 4;
+  repeated Load loads = 5;
+  repeated Driver drivers = 6;
+  repeated Correlation correlations = 7;
+  // The result is P(every target holds | every given holds and observed drivers follow their path).
+  repeated Condition targets = 8;
+  repeated Condition givens = 9;
+  RunSettings run = 10;
+}
+
+// Ids are positive, below 2^28, and unique within each kind of element.
+message Bus {
+  uint32 id = 1;
+  string name = 2;
+  double x = 3;  // diagram position in grid squares, y down
+  double y = 4;
+  double base_kv = 5;
+}
+
+enum BranchKind {
+  LINE = 0;
+  TRANSFORMER = 1;
+}
+
+message Branch {
+  uint32 id = 1;
+  string name = 2;
+  BranchKind kind = 3;
+  uint32 from_bus = 4;
+  uint32 to_bus = 5;
+  double reactance_pu = 6;  // on a 100 MVA base
+  double rating_mw = 7;
+  double trip_loading = 8;  // protection opens the branch at this multiple of its rating; 0 = never
+  Reliability reliability = 9;
+  Thermal thermal = 10;
+  repeated Effect rating_effects = 11;  // summed, as a fraction of the rating
+}
+
+message Generator {
+  uint32 id = 1;
+  string name = 2;
+  uint32 bus = 3;
+  double x = 4;
+  double y = 5;
+  double capacity_mw = 6;
+  Reliability reliability = 7;
+  repeated Effect capacity_effects = 8;  // summed, as a fraction of the capacity
+}
+
+message Load {
+  uint32 id = 1;
+  string name = 2;
+  uint32 bus = 3;
+  double x = 4;
+  double y = 5;
+  double demand_mw = 6;
+  double daily_swing = 7;  // fraction of demand added at peak_hour and removed 12 hours later
+  double peak_hour = 8;
+  repeated Effect demand_effects = 9;  // summed, as a fraction of demand
+}
+
+// Endogenous: how a component fails, is repaired and wears out.
+// Failure rate = failures_per_year * exp(sum of effects + wear_effect * wear).
+message Reliability {
+  double failures_per_year = 1;
+  double repair_hours = 2;  // mean; 0 = not repaired during the study
+  repeated Effect effects = 3;
+  bool starts_out = 4;
+  double initial_wear = 5;
+  double wear_per_day = 6;
+  double wear_sigma = 7;  // standard deviation after one day
+  double wear_effect = 8;
+}
+
+// Temperature follows ambient + rise_c * loading^exponent with a first-order lag.
+message Thermal {
+  uint32 ambient_driver = 1;  // 0 = use ambient_c
+  double ambient_c = 2;
+  double rise_c = 3;
+  double tau_hours = 4;
+  double exponent = 5;
+}
+
+enum Side {
+  BOTH = 0;   // coefficient * (value - reference)
+  ABOVE = 1;  // coefficient * max(0, value - reference)
+  BELOW = 2;  // coefficient * max(0, reference - value)
+}
+
+message Effect {
+  uint32 driver = 1;
+  double coefficient = 2;
+  double reference = 3;
+  Side side = 4;
+}
+
+// Exogenous: mean + daily cycle + a mean-reverting Gaussian deviation.
+message Driver {
+  uint32 id = 1;
+  string name = 2;
+  string unit = 3;
+  double mean = 4;
+  double daily_swing = 5;
+  double peak_hour = 6;
+  double sigma = 7;  // long-run standard deviation of the deviation
+  double reversion_hours = 8;
+  bool fixed_start = 9;  // start from start_deviation instead of a random deviation
+  double start_deviation = 10;
+  repeated double observed = 11;  // one value per step, last one held; makes this driver a given
+  double shift = 12;  // importance sampling: moves the random input by this many sigmas per step
+}
+
+// Correlation between the random inputs of two drivers. Unlisted pairs are independent.
+message Correlation {
+  uint32 a = 1;
+  uint32 b = 2;
+  double rho = 3;
+}
+
+enum Quantity {
+  BRANCH_LOADING = 0;  // multiple of rating, highest value before any trip in the step
+  BRANCH_TEMPERATURE = 1;
+  BRANCH_OUT = 2;  // 1 or 0
+  GENERATOR_OUT = 3;
+  GENERATORS_OUT = 4;  // how many; no element
+  BRANCHES_OUT = 5;
+  UNSERVED_MW = 6;  // at a bus, or in total when element is 0
+  DRIVER_VALUE = 7;
+  GENERATOR_WEAR = 8;
+  BRANCH_WEAR = 9;
+}
+
+enum Comparison {
+  AT_LEAST = 0;
+  AT_MOST = 1;
+}
+
+enum When {
+  ANY_STEP = 0;
+  EVERY_STEP = 1;
+  LAST_STEP = 2;
+}
+
+message Condition {
+  Quantity quantity = 1;
+  uint32 element = 2;
+  Comparison comparison = 3;
+  double threshold = 4;
+  When when = 5;
+}
+
+message RunSettings {
+  uint32 scenarios = 1;
+  uint32 steps = 2;
+  double hours_per_step = 3;
+  double start_hour = 4;
+  uint32 seed = 5;
+}
+
+message Estimate {
+  double probability = 1;
+  double standard_error = 2;
+  double upper_95 = 3;  // only when no scenario had the event: about 3 / effective samples
+  uint32 events = 4;
+}
+
+message BranchResult {
+  uint32 id = 1;
+  double mean_peak_loading = 2;
+  double overload_probability = 3;  // loading above 1 in any step
+  double out_probability = 4;
+}
+
+message GeneratorResult {
+  uint32 id = 1;
+  double out_probability = 2;  // out in any step
+}
+
+message BusResult {
+  uint32 id = 1;
+  double expected_unserved_mwh = 2;
+}
+
+message DriverResult {
+  uint32 id = 1;
+  repeated double mean = 2;  // per step
+  repeated double sd = 3;
+}
+
+// Everything here is conditional on the givens, except `given` itself.
+message Result {
+  Estimate joint = 1;
+  repeated Estimate targets = 2;  // each target alone
+  Estimate given = 3;
+  double effective_samples = 4;
+  double largest_weight_share = 5;
+  repeated double joint_by_step = 6;  // P(all targets hold in this step)
+  repeated BranchResult branches = 7;
+  repeated GeneratorResult generators = 8;
+  repeated BusResult buses = 9;
+  repeated DriverResult drivers = 10;  // empty when drivers * steps exceeds 4096
+  double expected_unserved_mwh = 11;
+  Estimate unserved = 12;  // any load shed
+  uint32 scenarios = 13;
+  uint32 cascade_limit_hits = 14;  // scenario steps still tripping after 20 rounds
+  double elapsed_seconds = 15;
+  uint32 threads = 16;
+  string instruction_set = 17;
+}
+
+message StudyInfo {
+  string name = 1;
+  uint32 bytes = 2;
+  double modified = 3;  // Unix seconds
+}
+
+message StudyList {
+  repeated StudyInfo studies = 1;
+}

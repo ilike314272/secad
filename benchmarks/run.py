@@ -1,0 +1,235 @@
+"""Measure the kernels, engine, web server and database. Close other programs first.
+
+    python benchmarks/run.py                          # everything
+    python benchmarks/run.py engine server            # some of it
+    python benchmarks/run.py --save build/bench.json  # keep the numbers, with machine details
+"""
+import argparse
+import asyncio
+import json
+import multiprocessing
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "python"))
+
+
+def show(name, value, unit):
+    print(f"  {name:<52}{value:>12,.4g} {unit}", flush=True)
+    RESULTS.append({"name": name, "value": value, "unit": unit})
+
+
+RESULTS = []
+
+
+def math_kernels():
+    name = "pgm_bench.exe" if sys.platform == "win32" else "pgm_bench"
+    found = sorted((ROOT / "build").glob(f"*/libs/pg-math/{name}"), key=lambda p: p.stat().st_mtime)
+    if not found:
+        return print("  not built: cmake --preset clang && cmake --build --preset clang")
+    text = subprocess.run([found[-1]], capture_output=True, text=True, check=True).stdout
+    print(text)
+    RESULTS.append({"name": "pgm_bench", "text": text})
+
+
+def engine():
+    import common
+    from pgweb import engine as e
+    cores = os.cpu_count()
+    # Enough scenarios that every thread has plenty of work.
+    for study, blocks, steps in ((common.nine_bus(), 400, 48), (common.grid(10), 200, 12), (common.grid(20), 200, 6)):
+        study.run.scenarios, study.run.steps = 512 * blocks, steps
+        base = None
+        for threads in sorted({1, 4, 8, cores}):
+            best = min(e.run(study, threads).elapsed_seconds for _ in range(2))
+            base = base or best
+            work = study.run.scenarios * study.run.steps
+            show(f"{len(study.buses)} buses, {threads} threads: scenario-steps", work / best / 1e6, f"million/s  ({base / best:.1f}x one thread)")
+
+
+# --- web server ---------------------------------------------------------------------------------------
+
+class Client(asyncio.Protocol):
+    """Sends the next request as soon as the last answer is complete."""
+
+    def __init__(self, request, size, latencies):
+        self.request, self.size, self.latencies, self.got = request, size, latencies, 0
+
+    def connection_made(self, transport):
+        self.transport = transport
+        self.send()
+
+    def send(self):
+        self.got, self.start = 0, time.perf_counter()
+        self.transport.write(self.request)
+
+    def data_received(self, data):
+        self.got += len(data)
+        if self.got >= self.size:
+            self.latencies.append(time.perf_counter() - self.start)
+            self.send()
+
+
+def client_process(port, request, size, connections, seconds, queue):
+    async def go():
+        latencies = []
+        loop = asyncio.get_running_loop()
+        made = [await loop.create_connection(lambda: Client(request, size, latencies), "127.0.0.1", port) for _ in range(connections)]
+        latencies.clear()
+        start = time.perf_counter()
+        await asyncio.sleep(seconds)
+        elapsed = time.perf_counter() - start
+        count = len(latencies)
+        for t, _ in made:
+            t.abort()
+        return count / elapsed, sorted(latencies)[::max(1, count // 2000)]
+    queue.put(asyncio.run(go()))
+
+
+def load(port, request, connections=32, processes=4, seconds=4):
+    import socket
+    with socket.create_connection(("127.0.0.1", port)) as s:  # learn the exact size of the answer
+        s.sendall(request)
+        data = s.recv(1 << 20)
+        head, _, body = data.partition(b"\r\n\r\n")
+        assert head.startswith(b"HTTP/1.1 200"), head
+        length = int(next(h for h in head.split(b"\r\n") if h.lower().startswith(b"content-length")).split(b":")[1])
+        size = len(head) + 4 + length
+        while len(data) < size:
+            data += s.recv(1 << 20)
+    context = multiprocessing.get_context("spawn")
+    queue = context.Queue()
+    pool = [context.Process(target=client_process, args=(port, request, size, connections // processes, seconds, queue)) for _ in range(processes)]
+    [p.start() for p in pool]
+    parts = [queue.get(timeout=seconds + 60) for _ in pool]
+    [p.join() for p in pool]
+    latencies = sorted(x for _, part in parts for x in part)
+    return sum(r for r, _ in parts), latencies[len(latencies) // 2], latencies[int(len(latencies) * 0.99)]
+
+
+def server():
+    import http.client
+    import socket
+    import tempfile
+
+    import common
+    study = common.nine_bus()
+    study.run.scenarios, study.run.steps = 512, 1
+    body = study.SerializeToString()
+    get = "GET {} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n"
+    run = b"POST /api/run HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-protobuf\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    for workers in (1, 4):
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as folder:
+            p = subprocess.Popen([sys.executable, str(ROOT / "python/pgweb/server.py"), "--port", str(port), "--workers", str(workers), "--studies", folder], stdout=subprocess.DEVNULL)
+            try:
+                for _ in range(200):
+                    try:
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        c.request("GET", "/healthz")
+                        c.getresponse().read()
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                    finally:
+                        c.close()
+                for name, request in (("small file (icon.svg)", get.format("/icon.svg").encode()), ("largest file (main.js, gzip)", get.format("/main.js").encode())):
+                    rate, middle, slow = load(port, request)
+                    show(f"{workers} workers, {name}", rate, f"requests/s  (median {middle * 1e3:.2f} ms, 99% under {slow * 1e3:.2f} ms)")
+                if workers == 1:
+                    start, n = time.perf_counter(), 0
+                    with socket.create_connection(("127.0.0.1", port)) as s:
+                        while time.perf_counter() - start < 2:
+                            s.sendall(run)
+                            s.recv(1 << 20)
+                            n += 1
+                    show("small study, request to answer", (time.perf_counter() - start) / n * 1e3, "ms")
+            finally:
+                p.terminate()
+                p.wait()
+
+
+# --- database --------------------------------------------------------------------------------------------
+
+def database():
+    import faiss
+    import numpy as np
+    from pgdb import search
+    if not (search.ROOT / "data/ml/grid.duckdb").exists():
+        return print("  not built: python python/pgdb/build.py")
+    for name in ("states", "unit_days"):
+        for mode in ("disk", "ram"):
+            start = time.perf_counter()
+            with search.Analogs(name, mode=mode) as a:
+                show(f"{name}, {mode}: open", (time.perf_counter() - start) * 1e3, "ms")
+                first, count = a.meta["first"]["validation"], a.meta["rows"]["validation"]
+                q = np.array(a.vectors[first + np.sort(np.random.default_rng(0).choice(count, 500, replace=False))])
+                a.search(q[:50], 100)
+                start = time.perf_counter()
+                for x in q[:200]:
+                    a.search(x[None], 100)
+                show(f"{name}, {mode}: one query, 100 neighbours", (time.perf_counter() - start) / 200 * 1e3, "ms")
+                start = time.perf_counter()
+                _, got = a.search(q, 100)
+                show(f"{name}, {mode}: 500 queries at once", 500 / (time.perf_counter() - start), "queries/s")
+                if mode == "ram" and not a.exact:
+                    _, true = faiss.knn(q, np.asarray(a.vectors[:a.meta["rows"]["train"]]), 100)
+                    show(f"{name}: share of true neighbours found", np.mean([len(set(g) & set(t)) / 100 for g, t in zip(got, true)]), "")
+    quality(search, np)
+
+
+def quality(search, np):
+    """Do similar days predict trips? Compared on validation days with each state's training rate for the month."""
+    with search.Analogs("states", mode="ram") as a:
+        keys = a.rows("split IN ('train', 'validation')", [])
+        state, month, split = keys["state"].to_numpy(zero_copy_only=False), np.array([d.month for d in keys["date"].to_pylist()]), keys["split"].to_numpy(zero_copy_only=False)
+        n, events = (np.array(a.outcomes[keys["row"].to_numpy()]).T).astype("f8")
+        rate = {}
+        for s in np.unique(state):
+            here = (state == s) & (split == "train")
+            whole = events[here].sum() / max(1, n[here].sum())
+            for m in range(1, 13):
+                w = here & (month == m)
+                rate[s, m] = (events[w].sum() + 50 * whole) / (n[w].sum() + 50)
+        pick = np.flatnonzero(split == "validation")
+        usual = np.array([rate[s, m] for s, m in zip(state[pick], month[pick])])
+        overall = np.full(len(pick), events[split == "train"].sum() / n[split == "train"].sum())
+        _, near = a.search(np.asarray(a.vectors[keys["row"].to_numpy()[pick]]), 500)
+        out = a.outcomes[near].astype("f8")
+        analog = (out[:, :, 1].sum(1) + 1e-3) / (out[:, :, 0].sum(1) + 1e-2)
+
+        def loss(p):
+            p = np.clip(p, 1e-4, 1 - 1e-4)
+            return -(events[pick] * np.log(p) + (n[pick] - events[pick]) * np.log1p(-p)).sum() / n[pick].sum()
+        base = loss(overall)
+        for name, p in (("state and month average", usual), ("similar weather, any state", analog)):
+            show(f"validation gain over one fixed rate: {name}", (1 - loss(p) / base) * 100, "% lower log loss")
+
+
+def main():
+    parts = {"math": math_kernels, "engine": engine, "server": server, "database": database}
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("parts", nargs="*", metavar="PART", help=f"any of: {', '.join(parts)}")
+    p.add_argument("--save", type=Path)
+    o = p.parse_args()
+    if unknown := set(o.parts) - set(parts):
+        p.error(f"unknown part: {', '.join(unknown)}")
+    for name, f in parts.items():
+        if not o.parts or name in o.parts:
+            print(name)
+            f()
+    if o.save:
+        o.save.parent.mkdir(parents=True, exist_ok=True)
+        o.save.write_text(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "system": platform.platform(), "processor": platform.processor(), "cores": os.cpu_count(),
+                                      "python": platform.python_version(), "results": RESULTS}, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
 # WebGL plan
 
-Status: plan. Frame-rate and payload figures are targets or arithmetic, not measurements.
+Status: plan for the results viewer. The [grid editor](../../../python/pgweb/README.md) is built and shares its renderer approach: WebGL 2, instanced draws, drawing on demand. Frame-rate and payload figures are targets or arithmetic, not measurements.
 
 ## Principle
 
@@ -14,7 +14,7 @@ The "run it yourself" slider from the notes is allowed as a small WebAssembly si
 | --- | --- |
 | WebGL2 | Instancing, integer and 3D textures, uniform buffers |
 | No required extensions | Optional ones switch on extras only |
-| Plain TypeScript with a thin GL wrapper | A handful of draw programs do not need a scene graph |
+| Plain JavaScript modules with a thin GL wrapper | A handful of draw programs do not need a scene graph or a build step |
 | WebGPU later, behind the same renderer interface | Compute shaders would help density plots |
 
 Optional: `EXT_color_buffer_float` (float render targets), `EXT_float_blend` (32-bit float blending), `EXT_disjoint_timer_query_webgl2` (GPU timing). Query limits at startup. The guaranteed texture size in WebGL2 is only 2048 (general knowledge; check the spec), so lay out data in 2D and never as one long row.

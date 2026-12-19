@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "grid-editor", "runtimeExecutable": "python", "runtimeArgs": ["python/pgweb/server.py", "--dev", "--port", "8137", "--studies", "build/preview-studies"], "port": 8137 }
+  ]
+}

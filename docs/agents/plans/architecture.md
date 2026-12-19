@@ -1,6 +1,6 @@
 # Architecture plan
 
-Status: plan, except [`pg-math`](../../../libs/pg-math/README.md), which is built and tested. It covers what this plan first split into `pg-simd`, `pg-rng` and `pg-linalg`. Its AVX-512 path still needs a run on EPYC.
+Status: plan, except the parts marked BUILT below. [`pg-math`](../../../libs/pg-math/README.md) covers what this plan first split into `pg-simd`, `pg-rng` and `pg-linalg`. Its AVX-512 path still needs a run on EPYC.
 
 ## Decisions
 
@@ -25,19 +25,23 @@ libs/
   pg-grid      case model, DC, PTDF/LODF, islanding, AC
   pg-dyn       swing DAE, energy function, critical energy
   pg-limit     limit states as signed margins, structure functions
-  pg-mc        blocks, scheduler, importance sampling, splitting, estimators
+  pg-mc        BUILT: study engine with drivers, outages, wear, DC flow, cascades, importance sampling
   pg-io        artifacts, manifests, tiles
 apps/
   pg-cache     desktop: builds cache artifacts
   pg-run       EPYC: runs Monte Carlo from a manifest
-  pg-server    optional: serves artifacts, queues runs
-  pg-web       browser: WebGL viewer
+  web          BUILT: WebGL grid editor; the replay viewer is still a plan
 python/
   pgfit        fitting and data preparation, writes artifacts
+  pgweb        BUILT: web server without a framework, engine binding
+  pgdb         BUILT: Parquet, DuckDB and FAISS database
   pgref        offline comparison with templib tools; never shipped
-schemas/       versioned artifact and API schemas
-tests/
+proto/         BUILT: study and result schema
+benchmarks/    BUILT
+tests/         BUILT
 ```
+
+The first `pg-mc` contains simple versions of the process and DC grid models itself. They move into their own libraries when a second user needs them.
 
 ## Dependency rules
 
@@ -128,11 +132,11 @@ sequenceDiagram
 
 ## Server
 
-Start without one. Add `pg-server` when users need to submit runs or data becomes too large for static hosting.
+[`pgweb`](../../../python/pgweb/README.md) is a local server: it has no sign-in and computes on the machine it runs on. The points below are for a public one, which does not exist yet.
 
 - Read endpoints return immutable artifacts by hash, cached indefinitely.
 - `POST /runs` accepts a manifest reference, not arbitrary parameters, and needs authentication and a spending limit, because it starts a paid instance.
-- The server never computes. It queues work for `pg-run`.
+- The public server never computes. It queues work for `pg-run`.
 
 ## Verification
 

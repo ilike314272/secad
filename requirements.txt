@@ -1,0 +1,5 @@
+duckdb==2.0.1
+faiss-cpu==1.16.1
+numpy==2.4.6
+protobuf==7.37.1
+pyarrow==26.0.1

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid editor</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header>
+  <h1><input id="name" aria-label="Study name" maxlength="80" placeholder="Study name"></h1>
+  <nav aria-label="Study">
+    <button id="new" type="button">New</button>
+    <button id="browse" type="button">Open</button>
+    <button id="save" type="button" title="Ctrl+S">Save</button>
+    <button id="download" type="button">Download</button>
+  </nav>
+  <nav aria-label="History">
+    <button id="undo" type="button" title="Ctrl+Z" disabled>Undo</button>
+    <button id="redo" type="button" title="Ctrl+Y" disabled>Redo</button>
+  </nav>
+  <button id="run" type="button" class="primary" title="Ctrl+Enter">Run</button>
+</header>
+<nav id="tools" aria-label="Drawing tools">
+  <button type="button" data-tool="select" title="Select (V)"><svg viewBox="0 0 24 24"><path d="M6 3v16l4.5-4 3 6 2.5-1.200-3-6h6z"/></svg>Select</button>
+  <button type="button" data-tool="pan" title="Pan (H)"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>Pan</button>
+  <button type="button" data-tool="bus" title="Bus (B)"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M3 12h18"/></svg>Bus</button>
+  <button type="button" data-tool="line" title="Line (L)"><svg viewBox="0 0 24 24"><path stroke-width="3" d="M3 4h10M11 20h10"/><path d="M8 4v8h8v8"/></svg>Line</button>
+  <button type="button" data-tool="transformer" title="Transformer (T)"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.500" r="4.500"/><circle cx="12" cy="15.500" r="4.500"/><path d="M12 1v3M12 20v3"/></svg>Transf.</button>
+  <button type="button" data-tool="generator" title="Generator (G)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7 12c2-5 4-5 5 0s3 5 5 0"/></svg>Gen.</button>
+  <button type="button" data-tool="load" title="Load (D)"><svg viewBox="0 0 24 24"><path d="M12 2v7M5 9h14l-7 12z"/></svg>Load</button>
+</nav>
+<main>
+  <canvas id="sheet" tabindex="0" aria-label="One-line diagram. The Network tab lists the same elements."></canvas>
+  <div id="marquee" hidden></div>
+  <p id="fallback" hidden></p>
+  <p id="message" role="status" hidden></p>
+  <p id="hint"></p>
+  <div id="legend" hidden><span>0%</span><i></i><span>120%+</span></div>
+  <div id="zoom">
+    <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+    <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+    <button id="fit" type="button" title="Fit (F)">Fit</button>
+  </div>
+</main>
+<aside>
+  <div role="tablist" aria-label="Study parts">
+    <button role="tab" id="tab-element" type="button" aria-controls="panel">Network</button>
+    <button role="tab" id="tab-drivers" type="button" aria-controls="panel">Weather</button>
+    <button role="tab" id="tab-question" type="button" aria-controls="panel">Question</button>
+    <button role="tab" id="tab-results" type="button" aria-controls="panel">Results</button>
+  </div>
+  <div id="panel" role="tabpanel" tabindex="-1"></div>
+</aside>
+<dialog id="open" aria-labelledby="open-title">
+  <h2 id="open-title">Open a study</h2>
+  <ul id="saved"></ul>
+  <p id="none" class="hint">Nothing is saved on this server yet.</p>
+  <div class="actions">
+    <button id="example" type="button">Nine-bus example</button>
+    <label class="button">Open a file<input id="file" type="file" accept=".pgstudy"></label>
+    <form method="dialog"><button>Close</button></form>
+  </div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-text">
+  <form method="dialog">
+    <p id="confirm-text"></p>
+    <div class="actions"><button value="yes" id="confirm-yes" class="danger"></button><button value="" autofocus>Cancel</button></div>
+  </form>
+</dialog>
+</body>
+</html>
