@@ -1,6 +1,6 @@
 # Compute plan: Alder Lake desktop and EPYC c8a.48xlarge
 
-Status: plan. Nothing here has been built or benchmarked; numbers marked *target* are goals.
+Status: plan; numbers marked *target* are goals. The kernels exist in [`pg-math`](../../../libs/pg-math/README.md), with desktop timings. Nothing has run on EPYC.
 
 ## Roles
 

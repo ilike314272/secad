@@ -1,6 +1,6 @@
 # Architecture plan
 
-Status: plan. The repository contains no engine code yet.
+Status: plan, except [`pg-math`](../../../libs/pg-math/README.md), which is built and tested. It covers what this plan first split into `pg-simd`, `pg-rng` and `pg-linalg`. Its AVX-512 path still needs a run on EPYC.
 
 ## Decisions
 
@@ -12,15 +12,13 @@ Status: plan. The repository contains no engine code yet.
 | Immutable, content-addressed artifacts connect everything | Desktop, EPYC and web never need to be online together |
 | Static web app first, server optional | Published results are read-only files |
 
-General numerical libraries (BLAS, a sparse LU) are allowed behind an interface, because the decision concerns the power-system applications and SUNDIALS in templib. If the intent is to write those as well, only `pg-linalg` changes.
+General numerical libraries (BLAS, a sparse LU) are allowed behind an interface, because the decision concerns the power-system applications and SUNDIALS in templib. `pg-math` now has its own matrix multiply, dense factorizations and stiff solver; a sparse LU is still open.
 
 ## Layout
 
 ```
 libs/
-  pg-simd      vector types, exp/log/sincos, dispatch
-  pg-rng       Philox, normals, stream keys
-  pg-linalg    BLAS and sparse LU interfaces, batched LU
+  pg-math      BUILT: vector math, Philox, linear algebra, ODE steps, bit sets, losses
   pg-exo       OU, jump diffusion, regimes, spatial correlation
   pg-markov    two-state, multi-state, semi-Markov age, Hawkes excitation
   pg-degrade   Wiener, gamma, thermal aging
@@ -45,12 +43,10 @@ tests/
 
 ```mermaid
 flowchart TD
-  simd[pg-simd] --> rng[pg-rng]
-  simd --> linalg[pg-linalg]
-  rng --> exo[pg-exo]
-  rng --> markov[pg-markov]
-  rng --> degrade[pg-degrade]
-  linalg --> grid[pg-grid]
+  math[pg-math] --> exo[pg-exo]
+  math --> markov[pg-markov]
+  math --> degrade[pg-degrade]
+  math --> grid[pg-grid]
   grid --> dyn[pg-dyn]
   dyn --> limit[pg-limit]
   exo --> mc[pg-mc]
@@ -157,7 +153,7 @@ Start without one. Add `pg-server` when users need to submit runs or data become
 
 | # | Deliverable | Done when |
 | --- | --- | --- |
-| 1 | `pg-simd`, `pg-rng` | AVX2 and scalar match; AVX-512 checked on an EPYC instance |
+| 1 | `pg-math` | AVX2 and scalar match: **done**. AVX-512 checked on an EPYC instance: open |
 | 2 | `pg-exo`, `pg-markov`, `pg-degrade`, estimators | Closed-form checks pass; exact `2^n` comparison passes |
 | 3 | `pg-grid` DC, LODF, islanding | Matches a full re-solve on `case118` and `case_ACTIVSg2000` |
 | 4 | `pg-io`, `pg-cache`, `pg-run` | Artifact built on the desktop runs unchanged on EPYC |

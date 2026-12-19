@@ -6,7 +6,7 @@ Start here before working on this repository.
 
 **Scope:** the United States for now, modelled by interconnection. Canada is deferred.
 
-**Status (2026-12-18):** documentation only. No engine code exists, and no tool in templib has been built or run.
+**Status (2026-12-19):** the math library [`pg-math`](../../libs/pg-math/README.md) is built and tested on the desktop; its AVX-512 path has not run on real hardware. The other modules are still plans. No tool in templib has been built or run.
 
 ## Read in this order
 
@@ -17,6 +17,7 @@ Start here before working on this repository.
 | [model.md](model.md) | The target quantity, state variables, Hamiltonian layer, estimators, corrections to the notes |
 | [limitations.md](limitations.md) | Why no templib tool is used, with evidence and licences |
 | [interoperability.md](interoperability.md) | How the tools connect, conventions, test cases, offline reference use |
+| [libs/pg-math](../../libs/pg-math/README.md) | Math library: contents, accuracy, speed, limits, how to add a kernel |
 | [plans/architecture.md](plans/architecture.md) | Modules, dependency rules, artifacts, milestones |
 | [plans/compute.md](plans/compute.md) | Alder Lake desktop and EPYC c8a.48xlarge |
 | [plans/webgl.md](plans/webgl.md) | Browser graphics |
